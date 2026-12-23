@@ -16,6 +16,8 @@ it('showcase frames', async () => {
   state.tutorialDone = false;
   const sim = new DaySim(content, state, plan, { tutorial: true });
   const parent = document.createElement('div');
+  Object.defineProperty(parent, 'clientWidth', { value: 390 });
+  Object.defineProperty(parent, 'clientHeight', { value: 470 });
   document.body.appendChild(parent);
   (globalThis as { __PHASER_TYPE__?: number }).__PHASER_TYPE__ = 1;
   const game = createGame(parent, {

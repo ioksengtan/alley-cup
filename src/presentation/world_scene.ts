@@ -3,6 +3,7 @@ import type { GameClock } from '../core/game_clock';
 import { secToTicks } from '../core/game_clock';
 import type { Command, Customer, DaySim } from '../core/simulation';
 import type { Content } from '../domain/content';
+import { findPath } from '../domain/pathfinding';
 import type { Cell, StationId, StationKind } from '../domain/types';
 import { makeProjection, type Projection, type Pt, type ViewMode } from './projection';
 
@@ -51,6 +52,10 @@ const ISO_HEIGHT: Record<StationKind, number> = {
 };
 const ITEM_LABEL: Record<string, string> = { GROUNDS: '咖啡粉', ESPRESSO: '濃縮', MILK: '奶泡', DIRTY_CUP: '髒杯', GOODS: '貨' };
 const CREAM = '#fff8ee';
+/** 斜俯視直式時鏡頭寬（畫布像素）。 */
+const ISO_VIEW_W = 780;
+/** 斜俯視場景字的最小字級（乘上 k 後約 30 畫布像素）。 */
+const ISO_MIN_FONT = 23;
 const INK = '#342c26';
 
 export interface WorldHooks {
@@ -84,6 +89,14 @@ export class WorldScene extends Phaser.Scene {
   private ripples: { x: number; y: number; t: number }[] = [];
   private lastTime = 0;
   private geoms: Record<string, StationGeom> = {};
+  /** 鏡頭看到的範圍（斜俯視直式時只框住有東西的那一塊）。 */
+  private view = { w: 0, h: 0 };
+  private viewKey = '';
+  private camX = 0;
+  private camY = 0;
+  /** 所有站點、排隊、取餐、入口格涵蓋的畫面中心 x。 */
+  private focusX = 0;
+  private tapFx: { station?: StationId; cell?: Cell; t: number } | null = null;
 
   constructor() {
     super('world');
@@ -105,11 +118,38 @@ export class WorldScene extends Phaser.Scene {
     return this.P;
   }
 
+  /**
+   * 斜俯視在直式手機上，鏡頭只框住店裡有東西的範圍（約 780 畫布像素寬），
+   * 讓格子約 64pt、場景字約 15pt（GDD 12.1 的 14pt 以上），而且所有站點都在畫面內點得到。
+   * 橫向或桌面就看整間店。
+   */
+  private chooseView(): { w: number; h: number } {
+    const P = this.P;
+    const ps = this.scale.parentSize;
+    const pw = ps?.width || 390;
+    const ph = ps?.height || 470;
+    if (P.mode !== 'iso' || pw / ph > 1.15) return { w: P.gameW, h: P.gameH };
+    const w = Math.min(P.gameW, ISO_VIEW_W);
+    const h = Math.min(P.gameH, Math.max(560, Math.round((w * ph) / pw)));
+    return { w, h };
+  }
+
   private applyView(mode: ViewMode, force = false): void {
-    if (!force && mode === this.P.mode) return;
-    this.P = makeProjection(mode);
-    this.scale.setGameSize(this.P.gameW, this.P.gameH);
-    this.cameras.main.setSize(this.P.gameW, this.P.gameH);
+    const modeChanged = force || mode !== this.P.mode;
+    if (modeChanged) this.P = makeProjection(mode);
+    const v = this.chooseView();
+    const key = `${mode}:${v.w}x${v.h}`;
+    if (!modeChanged && key === this.viewKey) return;
+    this.viewKey = key;
+    this.view = v;
+    this.scale.setGameSize(v.w, v.h);
+    const cam = this.cameras.main;
+    cam.setSize(v.w, v.h);
+    cam.setBounds(0, 0, this.P.gameW, this.P.gameH);
+    this.camX = (this.P.gameW - v.w) / 2;
+    this.camY = (this.P.gameH - v.h) / 2;
+    cam.setScroll(this.camX, this.camY);
+    if (!modeChanged) return;
     this.computeGeoms();
     this.stat.clear();
     if (mode === 'iso') this.drawFloorIso(this.stat);
@@ -126,6 +166,12 @@ export class WorldScene extends Phaser.Scene {
     const P = this.P;
     const content = this.hooks.content;
     this.geoms = {};
+    const m = content.map;
+    const xs = [
+      ...Object.values(m.stations).map((s) => P.floor(s.cell.x, s.cell.y).x),
+      ...[...m.queueCells, ...m.pickupCells, m.door].map((c) => P.floor(c.x, c.y).x),
+    ];
+    this.focusX = (Math.min(...xs) + Math.max(...xs)) / 2;
     for (const [id, s] of Object.entries(content.map.stations) as [StationId, { cell: Cell }][]) {
       const foot = P.floor(s.cell.x, s.cell.y);
       if (P.mode === 'top') {
@@ -281,8 +327,22 @@ export class WorldScene extends Phaser.Scene {
       n = this.hooks.clock.advance(dt);
       for (let i = 0; i < n && (sim.phase as string) !== 'DONE'; i++) sim.step();
     }
+    this.followCamera(sim);
     this.render(sim);
     this.hooks.afterFrame(n);
+  }
+
+  private followCamera(_sim: DaySim | null): void {
+    const cam = this.cameras.main;
+    const P = this.P;
+    if (this.view.w >= P.gameW && this.view.h >= P.gameH) return;
+    let tx = this.focusX - this.view.w / 2;
+    let ty = (P.gameH - this.view.h) / 2;
+    tx = Math.max(0, Math.min(P.gameW - this.view.w, tx));
+    ty = Math.max(0, Math.min(P.gameH - this.view.h, ty));
+    this.camX += (tx - this.camX) * 0.12;
+    this.camY += (ty - this.camY) * 0.12;
+    cam.setScroll(this.camX, this.camY);
   }
 
   // ───────── 輸入 ─────────
@@ -340,7 +400,11 @@ export class WorldScene extends Phaser.Scene {
     if (!sim || sim.phase === 'DONE' || this.hooks.clock.isPaused) return;
     this.ripples.push({ x: p.worldX, y: p.worldY, t: this.time.now });
     const cmd = this.resolveTap(sim, p.worldX, p.worldY);
-    if (cmd) this.hooks.onCommand(cmd);
+    if (cmd) {
+      this.tapFx =
+        cmd.type === 'INTERACT' ? { station: cmd.target, t: this.time.now } : cmd.type === 'MOVE' ? { cell: cmd.cell, t: this.time.now } : null;
+      this.hooks.onCommand(cmd);
+    }
   }
 
   // ───────── 繪製工具 ─────────
@@ -355,7 +419,7 @@ export class WorldScene extends Phaser.Scene {
     }
     this.textCursor++;
     // 只在內容或樣式改變時重畫文字貼圖（每幀重設字型很耗效能）
-    const fsz = this.fs(size);
+    const fsz = this.fs(this.P.mode === 'iso' ? Math.max(size, ISO_MIN_FONT) : size);
     const key = `${fsz}|${color}|${bold ? 1 : 0}`;
     const d = t as Phaser.GameObjects.Text & { _k?: string };
     if (d._k !== key) {
@@ -413,15 +477,8 @@ export class WorldScene extends Phaser.Scene {
     const pulse = 0.5 + 0.5 * Math.sin(now / 180);
     const P = this.P;
 
-    // 路徑預覽（畫在地上）
-    if (sim) {
-      g.fillStyle(C.ink, 0.35);
-      for (const c of sim.player.path) {
-        const f = P.floor(c.x, c.y);
-        if (P.mode === 'iso') g.fillEllipse(f.x, f.y, 16, 8);
-        else g.fillCircle(f.x, f.y, 7);
-      }
-    }
+    // 店長要走的路線（含排隊中的待辦），畫在地上
+    if (sim) this.drawRoute(sim);
 
     // 依前後順序畫站點與角色（斜俯視時近的蓋住遠的，依腳底深度排序）
     const draws: { d: number; f: () => void }[] = [];
@@ -429,9 +486,20 @@ export class WorldScene extends Phaser.Scene {
       draws.push({ d: P.depth(s.cell.x, s.cell.y), f: () => this.drawStation(sim, id, pulse) });
     }
     if (sim) {
+      // 同一格的客人錯開身體與頭上標籤，避免疊在一起
+      const groups = new Map<string, Customer[]>();
       for (const c of sim.customers) {
         const pos = this.customerPos(c);
-        draws.push({ d: P.depth(pos.x, pos.y) + 0.01, f: () => this.drawCustomer(sim, c, pos) });
+        const key = `${Math.round(pos.x)},${Math.round(pos.y)}`;
+        groups.set(key, [...(groups.get(key) ?? []), c]);
+      }
+      for (const group of groups.values()) {
+        group.forEach((c, i) => {
+          const pos = this.customerPos(c);
+          const shift = group.length > 1 ? (i - (group.length - 1) / 2) * 0.32 : 0;
+          const p2 = { x: pos.x + shift, y: pos.y - shift };
+          draws.push({ d: P.depth(pos.x, pos.y) + 0.01 + i * 0.001, f: () => this.drawCustomer(sim, c, p2, i) });
+        });
       }
       const p = sim.player;
       const next = p.path[0];
@@ -465,7 +533,8 @@ export class WorldScene extends Phaser.Scene {
       g.fillCircle(x, y, 17 * P.k);
       this.text(x, y, String(i + 1), 24, CREAM);
     });
-    // 點擊回饋
+    // 點擊回饋：被點的站點亮框
+    this.drawTapFx();
     this.ripples = this.ripples.filter((r) => now - r.t < 350);
     for (const r of this.ripples) {
       const kk = (now - r.t) / 350;
@@ -473,6 +542,73 @@ export class WorldScene extends Phaser.Scene {
       g.strokeCircle(r.x, r.y, (14 + 30 * kk) * P.k);
     }
     this.hideUnusedTexts();
+  }
+
+  /** 目前路徑 + 後面待辦要走的路，串成一條線。 */
+  routeCells(sim: DaySim): Cell[] {
+    const p = sim.player;
+    const m = this.hooks.content.map;
+    const cells: Cell[] = [{ ...p.cell }, ...p.path];
+    let from = cells[cells.length - 1]!;
+    const tasks = p.path.length > 0 && p.tasks.length > 0 ? p.tasks.slice(1) : p.tasks;
+    for (const t of tasks) {
+      const access = m.stations[t.target].access;
+      if (access.some((a) => a.x === from.x && a.y === from.y)) continue;
+      const path = findPath(from, access, (c) => sim.playerPassable(c) || (c.x === from.x && c.y === from.y), m.width, m.height);
+      if (!path || path.length === 0) continue;
+      cells.push(...path);
+      from = path[path.length - 1]!;
+    }
+    return cells;
+  }
+
+  private drawRoute(sim: DaySim): void {
+    const cells = this.routeCells(sim);
+    if (cells.length < 2) return;
+    const g = this.g;
+    const P = this.P;
+    const pts = cells.map((c) => P.floor(c.x, c.y));
+    g.lineStyle(8 * P.k, C.ink, 0.22);
+    g.beginPath();
+    g.moveTo(pts[0]!.x, pts[0]!.y);
+    for (const p of pts.slice(1)) g.lineTo(p.x, p.y);
+    g.strokePath();
+    g.fillStyle(C.ink, 0.45);
+    for (const p of pts.slice(1)) {
+      if (P.mode === 'iso') g.fillEllipse(p.x, p.y, 18, 9);
+      else g.fillCircle(p.x, p.y, 7);
+    }
+    const end = pts[pts.length - 1]!;
+    g.lineStyle(4, C.ink, 0.7);
+    if (P.mode === 'iso') g.strokePoints(this.diamond(end.x, end.y, 0.55), true);
+    else g.strokeCircle(end.x, end.y, 16);
+  }
+
+  private drawTapFx(): void {
+    const fx = this.tapFx;
+    if (!fx) return;
+    const age = this.time.now - fx.t;
+    if (age > 700) {
+      this.tapFx = null;
+      return;
+    }
+    const a = 1 - age / 700;
+    const g = this.g;
+    const P = this.P;
+    g.lineStyle(6, C.ink, 0.85 * a);
+    if (fx.station) {
+      const gm = this.geoms[fx.station]!;
+      if (P.mode === 'iso') {
+        g.strokePoints(this.diamond(gm.foot.x, gm.foot.y, 1.05), true);
+        g.strokePoints(this.diamond(gm.foot.x, gm.foot.y - gm.lift, 1.05), true);
+      } else {
+        g.strokeRoundedRect(gm.foot.x - 50, gm.foot.y - 50, 100, 98, 16);
+      }
+    } else if (fx.cell) {
+      const f = P.floor(fx.cell.x, fx.cell.y);
+      if (P.mode === 'iso') g.strokePoints(this.diamond(f.x, f.y, 0.9), true);
+      else g.strokeRect(f.x - 44, f.y - 44, 88, 88);
+    }
   }
 
   private drawStation(sim: DaySim | null, id: StationId, pulse: number): void {
@@ -550,24 +686,24 @@ export class WorldScene extends Phaser.Scene {
           this.badge(x, fy, '報廢', C.bad);
         } else {
           const stock = id === 'MILK' ? sim.stock('FRESH_MILK') : id === 'GRINDER' ? sim.stock('BEAN') : null;
-          if (stock !== null) this.text(x, y, id === 'MILK' ? `奶 ${stock}` : `豆 ${stock}`, iso ? 20 : 26, stock <= 2 ? '#ffd2c8' : CREAM, false);
+          if (stock !== null) this.text(x, y, id === 'MILK' ? `奶${stock}` : `豆${stock}`, iso ? 20 : 26, stock <= 2 ? '#ffd2c8' : CREAM, false);
         }
         return;
       }
       case 'SERVE': {
-        const gap = (iso ? 24 : 28) * k;
+        const gap = (iso ? 32 : 28) * k;
         sim.cups.forEach((cup, i) => {
           const cx = x - gap + i * gap;
           if (!cup) {
             this.g.lineStyle(2, C.cream, 0.6);
-            this.g.strokeCircle(cx, y, 11 * k);
+            this.g.strokeCircle(cx, y, (iso ? 14 : 11) * k);
             return;
           }
           const order = sim.orders.find((o) => o.id === cup.orderId);
           this.g.fillStyle(cup.ready ? C.ok : C.cream, 1);
-          this.g.fillCircle(cx, y, 12 * k);
+          this.g.fillCircle(cx, y, (iso ? 16 : 12) * k);
           this.text(cx, y, cup.product === 'DR01' ? '美' : '拿', 16, cup.ready ? CREAM : INK);
-          if (order) this.text(cx, iso ? fy + 6 : y + 24 * k, `#${order.seq}`, 16, INK, false);
+          if (order && !iso) this.text(cx, y + 24 * k, `#${order.seq}`, 16, CREAM, false);
         });
         return;
       }
@@ -579,7 +715,8 @@ export class WorldScene extends Phaser.Scene {
         return;
       }
       case 'STORAGE':
-        this.text(x, y, `奶${sim.storageAvailable('RET01')} 餅${sim.storageAvailable('RET02')}`, iso ? 18 : 24, CREAM, false);
+        if (iso) this.tag(x, fy, `奶${sim.storageAvailable('RET01')} 餅${sim.storageAvailable('RET02')}`, C.woodDark, CREAM, 20);
+        else this.text(x, y, `奶${sim.storageAvailable('RET01')} 餅${sim.storageAvailable('RET02')}`, 24, CREAM, false);
         return;
       case 'TABLE': {
         const t = id as 'TABLE_1' | 'TABLE_2';
@@ -629,7 +766,7 @@ export class WorldScene extends Phaser.Scene {
     this.g.fillEllipse(foot.x + 6, foot.y + 4, w, h);
   }
 
-  private drawCustomer(sim: DaySim, c: Customer, pos: Pt): void {
+  private drawCustomer(sim: DaySim, c: Customer, pos: Pt, stack = 0): void {
     const g = this.g;
     const P = this.P;
     const k = P.k;
@@ -654,8 +791,8 @@ export class WorldScene extends Phaser.Scene {
 
     const waiting = c.state === 'QUEUED' || c.state === 'TO_PICKUP' || c.state === 'WAIT_PICKUP';
     if (waiting && c.patienceMax > 0) {
-      // 咖啡客在收銀確認前耐心還沒開始倒數（灰圈）
-      const counting = c.holdingRetail || c.orderId !== null;
+      // 教學客人不會不耐煩（灰圈）
+      const counting = !c.tutorial && sim.patienceRunning;
       const ratio = counting ? c.patienceLeft / c.patienceMax : 1;
       this.ring(b.x, b.y, 36 * k, ratio, !counting ? 0x9b9b9b : ratio > 0.35 ? C.ok : ratio > 0.15 ? C.warnRing : C.bad, 6);
     }
@@ -663,13 +800,13 @@ export class WorldScene extends Phaser.Scene {
     if (!leaving && c.state !== 'SEATED' && c.state !== 'TO_SEAT') {
       const order = c.orderId ? sim.orders.find((o) => o.id === c.orderId) : null;
       const r = this.hooks.content.recipes[c.product];
-      this.tag(b.x, b.y - 52 * k, order ? `#${order.seq}${r.short}` : r.short, C.cream, INK, 22, alpha < 1 ? 0.7 : 1);
+      this.tag(b.x, b.y - (52 + stack * 40) * k, order ? `#${order.seq}${r.short}` : r.short, C.cream, INK, 22, alpha < 1 ? 0.7 : 1);
     }
     if (c.bubble) {
       const w = (18 + c.bubble.length * 23) * k;
       g.fillStyle(c.happy === false ? C.bad : C.ink, 0.92);
-      g.fillRoundedRect(b.x - w / 2, b.y - 106 * k, w, 34 * k, 10);
-      this.text(b.x, b.y - 89 * k, c.bubble, 22, CREAM);
+      g.fillRoundedRect(b.x - w / 2, b.y - (106 + stack * 40) * k, w, 34 * k, 10);
+      this.text(b.x, b.y - (89 + stack * 40) * k, c.bubble, 22, CREAM);
     }
   }
 

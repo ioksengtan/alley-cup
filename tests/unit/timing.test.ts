@@ -22,12 +22,13 @@ describe('P0-06 耐心與機台', () => {
     expect(sim.shelf.RET01).toBe(3); // 預留的貨放回貨架
   });
 
-  it('咖啡客排隊時還沒確認點單，不會因等太久離開（GDD 5.2）', () => {
+  it('咖啡客在收銀前排隊也有耐心，38 秒沒接單就離開；接單後耐心重新計算', () => {
     const sim = sim1();
     runUntil(sim, (s) => s.queue.length > 0);
-    for (let i = 0; i < secToTicks(60); i++) sim.step();
-    expect(sim.queue).toHaveLength(1);
-    expect(sim.metrics.lost.queue_timeout).toBe(0);
+    const joined = sim.tick;
+    runUntil(sim, (s) => s.metrics.lost.queue_timeout > 0, 2000);
+    expect(Math.abs(sim.tick - joined - secToTicks(38))).toBeLessThanOrEqual(2);
+    expect(sim.ledger.sum('SALE')).toBe(0);
   });
 
   it('接單後 38 秒沒交餐就取消，不收款', () => {

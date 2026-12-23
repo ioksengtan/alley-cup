@@ -1552,8 +1552,9 @@ export class DaySim {
           break;
         }
         case 'QUEUED':
-          // GDD 5.2：零售在進入結帳時開始耐心倒數；咖啡單在收銀確認後才開始。
-          if (running && !c.tutorial && c.holdingRetail) {
+          // 排隊就開始倒數耐心（零售照 GDD 5.2 進結帳即開始；咖啡客也有排隊耐心，
+          // 2026-12-23 使用者同意，避免故意晚接單）。收銀接單後咖啡單耐心重新計算。
+          if (running && !c.tutorial) {
             c.patienceLeft--;
             if (c.patienceLeft <= 0) this.lose(c, 'queue_timeout', '等太久了');
           }
