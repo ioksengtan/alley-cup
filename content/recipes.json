@@ -1,0 +1,6 @@
+[
+  { "id": "DR01", "name": "美式", "short": "美", "kind": "DRINK", "basePrice": 45, "ingredients": [{ "stockId": "BEAN", "qty": 1 }], "needsMilk": false, "unlockDay": 1 },
+  { "id": "DR02", "name": "拿鐵", "short": "拿", "kind": "DRINK", "basePrice": 65, "ingredients": [{ "stockId": "BEAN", "qty": 1 }, { "stockId": "FRESH_MILK", "qty": 1 }], "needsMilk": true, "unlockDay": 1 },
+  { "id": "RET01", "name": "瓶裝牛奶", "short": "奶", "kind": "RETAIL", "basePrice": 35, "stockId": "BOTTLED_MILK", "unlockDay": 1 },
+  { "id": "RET02", "name": "餅乾", "short": "餅", "kind": "RETAIL", "basePrice": 25, "stockId": "COOKIE", "unlockDay": 1 }
+]

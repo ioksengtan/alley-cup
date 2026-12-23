@@ -1,0 +1,21 @@
+{
+  "startingCash": 1500,
+  "startingReputation": 3.0,
+  "fixedCostPerDay": 100,
+  "serviceSec": 180,
+  "closeGraceSec": 15,
+  "openingSec": 3,
+  "cleanCups": 6,
+  "seats": 2,
+  "baseQuality": 80,
+  "goodTimingBonus": 5,
+  "maxBonusStations": 2,
+  "tipRate": 0.12,
+  "ambience": 0.5,
+  "priceMinFactor": 0.7,
+  "priceMaxFactor": 1.6,
+  "priceStep": 5,
+  "suggestBuffer": 1.15,
+  "playerSpeed": 3,
+  "rescue": { "customers": 4, "fixedCost": 30, "freeBeans": 4, "freeCups": 4 }
+}

@@ -1,0 +1,98 @@
+{
+  "segments": [
+    {
+      "id": "OFFICE",
+      "name": "上班族",
+      "badge": "上",
+      "patienceSec": 38,
+      "k": 1.2,
+      "weight": 0.4,
+      "window": [
+        0.0,
+        0.6
+      ],
+      "prefs": {
+        "DR01": 0.6,
+        "DR02": 0.4
+      },
+      "dineIn": 0.0,
+      "takeoutIfNoSeat": 1.0,
+      "substitute": 0.5
+    },
+    {
+      "id": "STUDENT",
+      "name": "學生",
+      "badge": "學",
+      "patienceSec": 65,
+      "k": 2.2,
+      "weight": 0.3,
+      "window": [
+        0.35,
+        1.0
+      ],
+      "prefs": {
+        "DR01": 0.3,
+        "DR02": 0.3,
+        "RET02": 0.4
+      },
+      "dineIn": 0.7,
+      "takeoutIfNoSeat": 0.5,
+      "substitute": 0.6
+    },
+    {
+      "id": "ELDER",
+      "name": "阿伯",
+      "badge": "伯",
+      "patienceSec": 55,
+      "k": 1.0,
+      "weight": 0.3,
+      "window": [
+        0.0,
+        0.7
+      ],
+      "prefs": {
+        "DR01": 0.5,
+        "RET01": 0.3,
+        "RET02": 0.2
+      },
+      "dineIn": 0.3,
+      "takeoutIfNoSeat": 1.0,
+      "substitute": 0.4
+    }
+  ],
+  "demand": {
+    "B": 18,
+    "min": 4,
+    "cap": 24,
+    "spawnEndFraction": 0.9
+  },
+  "acceptance": {
+    "base": 0.85,
+    "min": 0.05,
+    "max": 1.0
+  },
+  "queueCapacity": 6,
+  "shelfWaitSec": 20,
+  "seatSec": 12,
+  "walkSpeed": 2.2,
+  "pacing": [
+    {
+      "id": "STEADY",
+      "name": "平穩",
+      "until": 0.33,
+      "weight": 0.8
+    },
+    {
+      "id": "RUSH",
+      "name": "尖峰",
+      "until": 0.78,
+      "weight": 1.8
+    },
+    {
+      "id": "WIND_DOWN",
+      "name": "收尾",
+      "until": 1.0,
+      "weight": 0.45
+    }
+  ]
+}
