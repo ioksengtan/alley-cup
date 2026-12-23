@@ -11,6 +11,7 @@ import {
 } from '../domain/customers';
 import { consumeFEFO, expireLots, inventoryValue, makeLot, stockQty } from '../domain/inventory';
 import { Ledger, summarize } from '../domain/ledger';
+import { fixedCostDue } from '../domain/daily_plan';
 import { findPath, sameCell } from '../domain/pathfinding';
 import { buildReport } from '../domain/report';
 import { nextReputation, scoreFromSatisfaction } from '../domain/reputation';
@@ -1626,8 +1627,8 @@ export class DaySim {
       if (cup && cup.cost > 0) this.ledger.record(`waste:${this.day}:cup-close:${cup.orderId}`, 'WASTE', cup.cost, { note: 'closing' });
       this.cups[i] = null;
     }
-    const fixed = this.plan.rescue ? this.content.economy.rescue.fixedCost : this.content.economy.fixedCostPerDay;
-    this.ledger.record(`fixed:${this.day}`, 'FIXED', fixed);
+    const fixed = fixedCostDue(this.content, this.plan.rescue, this.opening.cash + this.ledger.cashDelta());
+    if (fixed > 0) this.ledger.record(`fixed:${this.day}`, 'FIXED', fixed);
 
     const expired = expireLots(this.game.lots, this.day);
     for (const ex of expired) {

@@ -73,6 +73,28 @@ export function purchaseCost(content: Content, purchase: Record<StockId, number>
 
 export type PlanCheck = { ok: true; cost: Money; cashAfter: Money } | { ok: false; reason: string };
 
+/** 零售與外帶杯：計畫頁的「照建議補貨」只動這三項。 */
+export const RESTOCK_IDS: StockId[] = ['BOTTLED_MILK', 'COOKIE', 'TAKEOUT_CUP'];
+
+/**
+ * 計畫頁每次重畫時決定零售與外帶杯的進貨量。
+ * 保底開店不自動補貨（GDD 6.5：保底方案靠免費豆與杯開店），否則清掉的採購量會被加回去。
+ */
+export function applyRestockChoice(plan: DayPlan, suggested: Record<StockId, number>, autoRestock: boolean, isFirst: boolean): void {
+  if (isFirst) return;
+  const on = autoRestock && !plan.rescue;
+  for (const id of RESTOCK_IDS) plan.purchase[id] = on ? suggested[id] : 0;
+}
+
+/**
+ * 今天收店時實際要付的固定費。保底開店的固定費從當天收入付，
+ * 收店時現金不夠就只收到現金歸零為止（防破產，GDD 6.5），一般營業照常全額。
+ */
+export function fixedCostDue(content: Content, rescue: boolean, cashBeforeFixed: Money): Money {
+  if (!rescue) return content.economy.fixedCostPerDay;
+  return Math.max(0, Math.min(content.economy.rescue.fixedCost, cashBeforeFixed));
+}
+
 export function checkPlan(content: Content, state: GameState, plan: DayPlan): PlanCheck {
   for (const id of STOCK_IDS) {
     const q = plan.purchase[id] ?? 0;
@@ -82,9 +104,17 @@ export function checkPlan(content: Content, state: GameState, plan: DayPlan): Pl
       return { ok: false, reason: `${content.stock[id].name} 超過倉庫上限 ${content.stock[id].storageCap}` };
     }
   }
+  if (plan.rescue && !needsRescue(content, state)) {
+    return { ok: false, reason: '現金還付得出固定費，不需要保底開店' };
+  }
   const cost = purchaseCost(content, plan.purchase);
-  const fixed = plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay;
   const cashAfter = state.cash - cost;
+  if (plan.rescue) {
+    // 保底開店：固定費收店時從當天收入付，開店前只要買得起選的貨。
+    if (cashAfter < 0) return { ok: false, reason: '現金不夠買這些貨，保底開店可以先不進貨' };
+    return { ok: true, cost, cashAfter };
+  }
+  const fixed = content.economy.fixedCostPerDay;
   if (cashAfter < fixed) {
     return { ok: false, reason: `現金不夠：採購後要留 ${fixed} 元付今天的固定費` };
   }

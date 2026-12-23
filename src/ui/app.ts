@@ -3,7 +3,7 @@ import { GameSession } from '../core/session';
 import { DaySim as DaySimClass, type Command, type DaySim } from '../core/simulation';
 import type { Content } from '../domain/content';
 import { acceptanceProbability } from '../domain/customers';
-import { checkPlan, clampPrice, forecast, priceBounds, purchaseCost, STOCK_IDS, suggestPurchase } from '../domain/daily_plan';
+import { applyRestockChoice, checkPlan, clampPrice, forecast, priceBounds, purchaseCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase } from '../domain/daily_plan';
 import { suggestNext } from '../domain/hints';
 import { qtyValidOn } from '../domain/inventory';
 import { reportStats } from '../domain/report';
@@ -13,6 +13,7 @@ import type { SaveStore } from '../persistence/save_store';
 import { DEFAULT_VIEW, type ViewMode } from '../presentation/projection';
 import { createGame } from '../presentation/world_scene';
 import { Sfx } from './sfx';
+import { VERSION_LABEL } from '../version';
 
 const SOUND_KEY = 'alley-cup.sound';
 
@@ -435,6 +436,7 @@ export class App {
         <h1>巷口一杯</h1>
         <p>阿嬤的雜貨店改成了巷口咖啡站。營業 180 秒做美式、拿鐵，補貨架、收銀、洗杯；打烊後決定明天進多少貨、拿鐵賣多少錢。</p>
         <p class="muted">P0 灰盒原型：圖形都是暫代方塊，重點是手感和三天的經營因果。</p>
+        <p class="muted">${VERSION_LABEL}</p>
         ${this.notice ? `<div class="note">${esc(this.notice)}</div>` : ''}
         ${persistent ? '' : '<div class="note">這個環境不能存檔：重新整理或關掉頁面會從頭開始。</div>'}
         <div class="cta">
@@ -561,13 +563,12 @@ export class App {
     const isFirst = state.day === 1 && state.lots.length === 0;
     let autoRestock = true;
     const suggested = () => suggestPurchase(content, state, plan.lattePrice);
-    const others: StockId[] = ['BOTTLED_MILK', 'COOKIE', 'TAKEOUT_CUP'];
+    const others = RESTOCK_IDS;
 
     const render = () => {
       const f = forecast(content, state.reputation, plan.lattePrice);
       const sug = suggested();
-      if (!isFirst && autoRestock) for (const id of others) plan.purchase[id] = sug[id];
-      if (!isFirst && !autoRestock) for (const id of others) plan.purchase[id] = 0;
+      applyRestockChoice(plan, sug, autoRestock, isFirst);
       const cost = purchaseCost(content, plan.purchase);
       const check = checkPlan(content, state, plan);
       const bounds = priceBounds(content, content.recipes.DR02.basePrice);
@@ -607,7 +608,9 @@ export class App {
             ${
               isFirst
                 ? `<p class="muted">另備：瓶裝牛奶 ${plan.purchase.BOTTLED_MILK}、餅乾 ${plan.purchase.COOKIE}、外帶杯 ${plan.purchase.TAKEOUT_CUP}。</p>`
-                : `<label class="check"><input type="checkbox" id="pl-auto" ${autoRestock ? 'checked' : ''}><span>零售與外帶杯照建議補貨：瓶裝牛奶 +${sug.BOTTLED_MILK}、餅乾 +${sug.COOKIE}、外帶杯 +${sug.TAKEOUT_CUP}（${money(others.reduce((a, id) => a + sug[id] * content.stock[id].unitCost, 0))}）</span></label>`
+                : plan.rescue
+                  ? '<p class="muted">保底開店不自動補零售和外帶杯；要的話可以先取消保底。</p>'
+                  : `<label class="check"><input type="checkbox" id="pl-auto" ${autoRestock ? 'checked' : ''}><span>零售與外帶杯照建議補貨：瓶裝牛奶 +${sug.BOTTLED_MILK}、餅乾 +${sug.COOKIE}、外帶杯 +${sug.TAKEOUT_CUP}（${money(others.reduce((a, id) => a + sug[id] * content.stock[id].unitCost, 0))}）</span></label>`
             }
           </div>
           <div class="card">
@@ -623,11 +626,11 @@ export class App {
           <div class="card rows">
             <div><span>現金</span><span>${money(state.cash)}</span></div>
             <div><span>這次進貨</span><span>−${money(cost)}</span></div>
-            <div><span>今天固定費（收店時付）</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
+            <div><span>${plan.rescue ? '今天固定費（收店時從收入付，付不出的免收）' : '今天固定費（收店時付）'}</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
             <div><b>進貨後現金</b><b>${money(state.cash - cost)}</b></div>
           </div>
           ${check.ok ? '' : `<p class="err wide">${esc(check.reason)}</p>`}
-          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：送 4 份豆和 4 個外帶杯，只來 4 位客人，固定費 30（不計目標）。</span></label>` : ''}
+          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：現金不夠付固定費 ${money(content.economy.fixedCostPerDay)}，所以可以改成縮減營業。送 4 份豆和 4 個外帶杯，只來 4 位客人，固定費 30 收店時從收入付，不夠的免收（不計目標）。</span></label>` : ''}
           <div class="cta wide">
             <button class="primary" id="pl-go" ${check.ok ? '' : 'disabled'}>確認計畫並開店</button>
             ${s.lastPlayed && s.lastPlayed.day === state.day - 1 ? `<button id="pl-replay">改成重玩 Day ${state.day - 1}</button>` : ''}
@@ -664,6 +667,11 @@ export class App {
       if (resc) resc.onchange = () => {
         plan.rescue = resc.checked;
         if (plan.rescue) for (const id of STOCK_IDS) plan.purchase[id] = 0;
+        else {
+          const sug = suggested();
+          plan.purchase.BEAN = sug.BEAN;
+          plan.purchase.FRESH_MILK = sug.FRESH_MILK;
+        }
         render();
       };
       document.getElementById('pl-replay')?.addEventListener('click', () => {
