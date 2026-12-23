@@ -1,6 +1,6 @@
 import { secToTicks } from '../core/game_clock';
 import { stream } from '../core/rng';
-import type { Content } from './content';
+import type { Content, PacingPhase } from './content';
 import type { ProductId, SegmentId, SegmentSpec, Tick } from './types';
 
 /** 預先產生的候選到店客；與售價無關，所以改價不會改變客流序列。 */
@@ -36,6 +36,34 @@ export function segmentById(content: Content, id: SegmentId): SegmentSpec {
   return s;
 }
 
+/**
+ * 把 [0,1) 的亂數依營業節奏的密度，映到 [w0, w1] 這段營業進度上（反函數取樣）。
+ * 同一個亂數永遠落在同一個時間，所以 seed 重播不受影響。
+ */
+export function paceSample(pacing: readonly PacingPhase[], w0: number, w1: number, u: number): number {
+  const parts: { a: number; b: number; mass: number }[] = [];
+  let start = 0;
+  for (const ph of pacing) {
+    const a = Math.max(start, w0);
+    const b = Math.min(ph.until, w1);
+    if (b > a) parts.push({ a, b, mass: (b - a) * ph.weight });
+    start = ph.until;
+  }
+  const total = parts.reduce((s, p) => s + p.mass, 0);
+  if (total <= 0) return w0 + (w1 - w0) * u;
+  let r = u * total;
+  for (const p of parts) {
+    if (r <= p.mass) return p.a + (p.b - p.a) * (r / p.mass);
+    r -= p.mass;
+  }
+  return w1;
+}
+
+/** 目前營業進度所在的節奏段。 */
+export function pacePhase(pacing: readonly PacingPhase[], progress: number): PacingPhase {
+  return pacing.find((p) => progress < p.until) ?? pacing[pacing.length - 1]!;
+}
+
 export function generateCandidates(
   content: Content,
   daySeed: string,
@@ -57,7 +85,8 @@ export function generateCandidates(
     const takeoutRoll = rngCount.next();
     const substituteRoll = rngCount.next();
     const [w0, w1] = seg.window;
-    const sec = 2 + (w0 + (w1 - w0) * t) * (spawnEnd - 2);
+    // 來客時間：在客群的時段內，依「平穩→尖峰→收尾」節奏分布
+    const sec = 2 + paceSample(content.customers.pacing, w0, w1, t) * (spawnEnd - 2);
     list.push({
       id: `C${i + 1}`,
       arriveTick: secToTicks(sec),

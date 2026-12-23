@@ -50,6 +50,8 @@ const ISO_HEIGHT: Record<StationKind, number> = {
   SHELF: 64,
   TABLE: 26,
 };
+/** 站點完成閃光長度（tick，20 tick = 1 秒）。 */
+const READY_FLASH_TICKS = 12;
 const ITEM_LABEL: Record<string, string> = { GROUNDS: '咖啡粉', ESPRESSO: '濃縮', MILK: '奶泡', DIRTY_CUP: '髒杯', GOODS: '貨' };
 const CREAM = '#fff8ee';
 /** 斜俯視直式時鏡頭寬（畫布像素）。 */
@@ -677,6 +679,14 @@ export class WorldScene extends Phaser.Scene {
           const good = late <= secToTicks(spec.goodWindowSec ?? 0);
           const wasteAt = spec.wasteAfterSec != null ? secToTicks(spec.wasteAfterSec) : null;
           if (wasteAt && !iso) this.ring(x, fy, 26 * k, 1 - late / wasteAt, good ? C.ok : C.bad);
+          if (late < READY_FLASH_TICKS) {
+            // 完成瞬間閃一下：白光放大淡出（0.6 秒），讓玩家眼角就看得到
+            const p = late / READY_FLASH_TICKS;
+            this.g.fillStyle(0xffffff, 0.6 * (1 - p));
+            this.g.fillCircle(x, fy, (26 + 46 * p) * k);
+            this.g.lineStyle(7, C.ok, 1 - p);
+            this.g.strokeCircle(x, fy, (30 + 56 * p) * k);
+          }
           this.badge(x, fy, good ? '好了' : wasteAt ? '快壞了' : '好了', good ? C.ok : C.bad);
           this.g.lineStyle(5, good ? C.ok : C.bad, 0.5 + 0.5 * pulse);
           const gm = this.geoms[id]!;

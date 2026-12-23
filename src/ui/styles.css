@@ -41,7 +41,7 @@ button:disabled { opacity: .45; cursor: default; }
 #status .row { display: flex; align-items: center; gap: 8px; }
 #status .small { font-size: 14px; color: var(--ink2); gap: 10px; flex-wrap: wrap; min-height: 18px; }
 #status .pill { background: var(--ink); color: #fff8ee; border-radius: 999px; padding: 2px 10px; font-weight: 700; font-size: 14px; }
-#status .time { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 62px; }
+#status .time { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 62px; white-space: nowrap; }
 #status .time.urgent { color: var(--bad); }
 #status .money { font-weight: 700; font-variant-numeric: tabular-nums; }
 #status .rep { margin-left: auto; font-weight: 700; color: var(--ink2); }

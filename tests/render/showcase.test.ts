@@ -32,13 +32,18 @@ it('showcase frames', async () => {
     await wait(150);
     writeFileSync(`${out}/${process.env.VIEW === 'top' ? '正俯視' : '斜俯視'}-${name}.png`, Buffer.from(game.canvas.toDataURL('image/png').split(',')[1]!, 'base64'));
   };
-  let tut = false, busy = 0, close = false;
+  let tut = false, busy = 0, close = false, flash = false;
   for (let i = 0; i < 12000 && sim.phase !== 'DONE'; i++) {
     bot(sim);
     sim.step();
     if (!tut && sim.tutorial.active && sim.queue.length > 0 && sim.player.tasks.length > 0) { tut = true; await shot('01-教學第一杯'); }
     const crowd = sim.customers.filter((c) => c.state !== 'LEAVING').length;
     if (sim.phase === 'SERVICE' && crowd >= 5 && sim.player.heldItemId && busy === 0) { busy = 1; await shot('02-營業中'); }
+    if (!flash && sim.phase === 'SERVICE' && sim.pace.id === 'RUSH' &&
+      (['GRINDER', 'ESPRESSO', 'MILK'] as const).some((id) => sim.stations[id].phase === 'READY' && sim.tick - sim.stations[id].readyTick === 3)) {
+      flash = true;
+      await shot('04-尖峰完成閃光');
+    }
     if (!close && sim.phase === 'CLOSE') { close = true; await shot('03-打烊收尾'); }
   }
   console.log('report', JSON.stringify({ rev: sim.report?.revenue, profit: sim.report?.profit, done: sim.completedCount, tut, busy, close }));

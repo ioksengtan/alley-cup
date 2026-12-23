@@ -48,6 +48,8 @@ export interface Content {
     shelfWaitSec: number;
     seatSec: number;
     walkSpeed: number;
+    /** 營業節奏：依營業進度分段，weight 是該段來客密度（相對值）。 */
+    pacing: PacingPhase[];
   };
   economy: {
     startingCash: number;
@@ -71,6 +73,13 @@ export interface Content {
     rescue: { customers: number; fixedCost: number; freeBeans: number; freeCups: number };
   };
   map: MapSpec;
+}
+
+export interface PacingPhase {
+  id: string;
+  name: string;
+  until: number;
+  weight: number;
 }
 
 export class ContentError extends Error {}
@@ -122,6 +131,14 @@ export function loadContent(raw = {
   for (const s of raw.stations as StationSpec[]) stations[s.id] = s;
 
   const c = raw.customers as Content['customers'] & { segments: SegmentSpec[] };
+  const pacing = c.pacing ?? [{ id: 'FLAT', name: '平穩', until: 1, weight: 1 }];
+  let prevUntil = 0;
+  pacing.forEach((ph, i) => {
+    if (!(ph.until > prevUntil && ph.until <= 1)) fail('customers.json', `pacing[${i}].until`, '需遞增且不超過 1');
+    if (!(ph.weight > 0)) fail('customers.json', `pacing[${i}].weight`, '需大於 0');
+    prevUntil = ph.until;
+  });
+  if (prevUntil !== 1) fail('customers.json', 'pacing', '最後一段的 until 要是 1');
   for (const seg of c.segments) {
     for (const p of Object.keys(seg.prefs)) {
       if (!recipes[p as ProductId]) fail('customers.json', `${seg.id}.prefs`, `未知品項 ${p}`);
@@ -189,6 +206,7 @@ export function loadContent(raw = {
       shelfWaitSec: c.shelfWaitSec,
       seatSec: c.seatSec,
       walkSpeed: c.walkSpeed,
+      pacing,
     },
     economy: raw.economy as Content['economy'],
     map,

@@ -3,6 +3,7 @@ import type { Content } from '../domain/content';
 import {
   acceptanceProbability,
   clamp,
+  pacePhase,
   expectedCandidates,
   generateCandidates,
   segmentById,
@@ -357,6 +358,15 @@ export class DaySim {
     return this.serviceTicks / TICKS_PER_SEC;
   }
 
+  /** 目前的營業節奏段（平穩／尖峰／收尾），以來客時間軸換算。 */
+  get pace(): { id: string; name: string } {
+    const pacing = this.content.customers.pacing;
+    if (this.phase !== 'SERVICE') return pacing[0]!;
+    const spawnEnd = this.content.economy.serviceSec * this.content.customers.demand.spawnEndFraction;
+    const sec = this.serviceElapsed / TICKS_PER_SEC;
+    return pacePhase(pacing, clamp((sec - 2) / (spawnEnd - 2), 0, 0.9999));
+  }
+
   get completedCount(): number {
     return this.metrics.delivered + this.metrics.retailSold;
   }
@@ -466,6 +476,8 @@ export class DaySim {
           this.say('待辦已滿（最多 3 件），先完成或取消', 'warn');
           return;
         }
+        // 正在照「點地板」走路時點站點：不必走完原路，直接改去站點
+        if (p.tasks.length === 0 && !p.action && p.moveGoal) this.stopPathAtNextCell();
         p.tasks.push({ target: cmd.target, waitedTicks: 0 });
         p.pendingMove = null;
         return;
@@ -968,6 +980,7 @@ export class DaySim {
       if (this.patienceRunning) this.metrics.stationWaitTicks++;
       if (task.waitedTicks > secToTicks(15)) {
         p.waiting = false;
+        this.say(`在${this.content.stations[task.target].name}等太久，先跳過這件`, 'warn');
         p.tasks.shift();
       }
       return;

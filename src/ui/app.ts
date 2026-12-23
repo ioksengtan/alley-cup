@@ -12,6 +12,9 @@ import { clearSave, exportSave, readSave } from '../persistence/game_save';
 import type { SaveStore } from '../persistence/save_store';
 import { DEFAULT_VIEW, type ViewMode } from '../presentation/projection';
 import { createGame } from '../presentation/world_scene';
+import { Sfx } from './sfx';
+
+const SOUND_KEY = 'alley-cup.sound';
 
 const VIEW_KEY = 'alley-cup.view';
 const VIEW_NAME: Record<ViewMode, string> = { iso: '斜俯視', top: '正俯視' };
@@ -61,6 +64,9 @@ export class App {
   private dev: boolean;
   private notice: string | null;
   private view: ViewMode;
+  private sfx = new Sfx();
+  private eventCursor = 0;
+  private lastPace = '';
 
   constructor(
     private readonly content: Content,
@@ -77,6 +83,11 @@ export class App {
     }
     const pick = urlView ?? saved;
     this.view = pick === 'top' || pick === 'iso' ? pick : DEFAULT_VIEW;
+    try {
+      this.sfx.muted = store.get(SOUND_KEY) === 'off';
+    } catch {
+      /* 預設開聲音 */
+    }
     const res = GameSession.resume(content, store, opts.seed);
     this.session = res.session;
     this.notice = res.note;
@@ -112,7 +123,30 @@ export class App {
 
   // ───────── 控制 ─────────
 
+  private soundToggleHtml(prefix: string): string {
+    return `<button id="${prefix}-sound" aria-pressed="${!this.sfx.muted}">${this.sfx.muted ? '音效：關（點一下打開）' : '音效：開（點一下關掉）'}</button>`;
+  }
+
+  private bindSoundToggle(prefix: string): void {
+    const b = document.getElementById(`${prefix}-sound`);
+    if (!b) return;
+    b.onclick = () => {
+      this.sfx.muted = !this.sfx.muted;
+      try {
+        this.store.set(SOUND_KEY, this.sfx.muted ? 'off' : 'on');
+      } catch {
+        /* 偏好存不了就只在這次有效 */
+      }
+      b.outerHTML = this.soundToggleHtml(prefix);
+      this.bindSoundToggle(prefix);
+      this.sfx.unlock();
+      this.sfx.play('ready');
+    };
+  }
+
   private bindControls(): void {
+    // iOS 要在使用者手勢裡才能啟用網頁音訊
+    for (const ev of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(ev, () => this.sfx.unlock(), { passive: true });
     $('btn-pause').addEventListener('click', () => this.pause());
     $('btn-act').addEventListener('click', () => this.command({ type: 'INTERACT_HERE' }));
     $('btn-serve').addEventListener('click', () => this.command({ type: 'INTERACT', target: 'SERVE' }));
@@ -165,6 +199,7 @@ export class App {
         <div class="cta">
           <button class="primary" id="p-resume">繼續</button>
           ${this.viewToggleHtml('p')}
+          ${this.soundToggleHtml('p')}
           <button id="p-help">操作說明</button>
           <button id="p-restart">重開今天</button>
           <button id="p-menu">回主選單</button>
@@ -173,6 +208,7 @@ export class App {
       </div>`;
     $('p-resume').onclick = () => this.resume();
     this.bindViewToggle('p');
+    this.bindSoundToggle('p');
     $('p-menu').onclick = () => {
       $('p-extra').innerHTML = `<div class="card"><p>今天還沒結算，回主選單後再繼續會從今天開店前重來。</p><div class="cta" style="margin-top:10px"><button id="p-menu-yes" class="primary">回主選單</button></div></div>`;
       $('p-menu-yes').onclick = () => {
@@ -241,6 +277,7 @@ export class App {
       if (dir && !p.action && p.path.length === 0) sim.enqueue({ type: 'STEP', dir });
     }
     for (const f of sim.drainFeedback()) this.toast(f.text, f.kind);
+    this.playEvents(sim);
     if (sim.phase === 'DONE' && !this.reportShown) {
       this.reportShown = true;
       const report = this.session.commitDay();
@@ -251,6 +288,28 @@ export class App {
     if (now - this.lastHud > 100) {
       this.lastHud = now;
       this.renderHud(sim);
+    }
+  }
+
+  /** 把新的領域事件轉成暫代音效與尖峰提示。 */
+  private playEvents(sim: DaySim): void {
+    const evs = sim.events;
+    if (this.eventCursor > evs.length) this.eventCursor = 0;
+    for (; this.eventCursor < evs.length; this.eventCursor++) {
+      const e = evs[this.eventCursor]!;
+      if (e.type === 'station_ready') this.sfx.play('ready');
+      else if (e.type === 'order_delivered' || e.type === 'retail_sold') this.sfx.play('serve');
+      else if (e.type === 'station_waste' || e.type === 'order_abandoned' || (e.type === 'customer_lost' && e.reason !== 'price_rejected')) this.sfx.play('bad');
+    }
+    const pace = sim.pace;
+    if (sim.phase === 'SERVICE' && pace.id !== this.lastPace) {
+      if (this.lastPace && pace.id === 'RUSH') {
+        this.toast('尖峰時段！客人會變多', 'warn');
+        this.sfx.play('rush');
+      } else if (this.lastPace && pace.id === 'WIND_DOWN') {
+        this.toast('尖峰過了，客人慢慢變少', 'info');
+      }
+      this.lastPace = pace.id;
     }
   }
 
@@ -268,8 +327,10 @@ export class App {
     $('st-day').textContent = `Day ${sim.day}`;
     const t = $('st-time');
     const phaseLabel: Record<string, string> = { TUTORIAL: '教學', OPENING: '準備', CLOSE: '收尾' };
-    t.textContent = phaseLabel[sim.phase] ? `${phaseLabel[sim.phase]} ${sim.phase === 'TUTORIAL' ? '' : mmss(sim.secondsLeft)}`.trim() : mmss(sim.secondsLeft);
-    t.classList.toggle('urgent', (sim.phase === 'SERVICE' && sim.secondsLeft <= 30) || sim.phase === 'CLOSE');
+    t.textContent = phaseLabel[sim.phase]
+      ? `${phaseLabel[sim.phase]} ${sim.phase === 'TUTORIAL' ? '' : mmss(sim.secondsLeft)}`.trim()
+      : `${mmss(sim.secondsLeft)} ${sim.pace.name}`;
+    t.classList.toggle('urgent', (sim.phase === 'SERVICE' && (sim.secondsLeft <= 30 || sim.pace.id === 'RUSH')) || sim.phase === 'CLOSE');
     $('st-money').textContent = `收入 ${money(sim.liveRevenue)}`;
     $('st-rep').textContent = `口碑 ★${sim.opening.reputation.toFixed(1)}`;
 
@@ -382,6 +443,7 @@ export class App {
           <button id="t-help">操作說明</button>
         </div>
         ${this.viewToggleHtml('t')}
+        <div class="cta">${this.soundToggleHtml('t')}</div>
         <div id="t-extra"></div>
       </div>`);
     $('t-continue')?.addEventListener('click', () => this.afterTitle());
@@ -392,6 +454,7 @@ export class App {
     });
     $('t-help').addEventListener('click', () => ($('t-extra').innerHTML = helpHtml()));
     this.bindViewToggle('t');
+    this.bindSoundToggle('t');
   }
 
   private afterTitle(): void {
@@ -620,6 +683,8 @@ export class App {
     this.overlay.hidden = true;
     this.overlay.innerHTML = '';
     this.reportShown = false;
+    this.eventCursor = 0;
+    this.lastPace = '';
     this.clock.resume();
     $('toasts').innerHTML = '';
     if (resumedMidDay && this.notice) this.toast(this.notice, 'warn');

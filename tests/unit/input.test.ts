@@ -50,6 +50,32 @@ describe('P0-10 輸入可靠性', () => {
     expect(sim.stations.ESPRESSO.phase).toBe('EMPTY');
   });
 
+  it('連續指令：連點磨豆機兩次再點義式機：自己磨、等好、拿粉、放進義式機', () => {
+    const sim = sim1([]);
+    sim.enqueue({ type: 'INTERACT', target: 'GRINDER' });
+    sim.enqueue({ type: 'INTERACT', target: 'GRINDER' });
+    sim.enqueue({ type: 'INTERACT', target: 'ESPRESSO' });
+    sim.step();
+    expect(sim.player.tasks.length).toBe(3);
+    runUntil(sim, (s) => s.player.tasks.length === 0 && !s.player.action, 400);
+    expect(sim.held).toBeFalsy();
+    expect(sim.stations.ESPRESSO.phase).toBe('PROCESSING');
+    // 萃取中再點：空手就站著等，好了自動拿起來
+    sim.enqueue({ type: 'INTERACT', target: 'ESPRESSO' });
+    runUntil(sim, (s) => s.player.tasks.length === 0 && !s.player.action, 400);
+    expect(sim.held?.kind).toBe('ESPRESSO');
+    expect(sim.events.some((e) => e.type === 'command_rejected')).toBe(false);
+  });
+
+  it('點地板走路途中點站點，會直接改去站點，不必先走完', () => {
+    const sim = sim1([]);
+    sim.enqueue({ type: 'MOVE', cell: { x: 4, y: 9 } });
+    for (let i = 0; i < 8; i++) sim.step();
+    sim.enqueue({ type: 'INTERACT', target: 'GRINDER' });
+    runUntil(sim, (s) => s.held?.kind === 'GROUNDS', 400);
+    expect(sim.player.cell.y).toBeLessThan(6);
+  });
+
   it('走到牆上會被拒絕；不會穿過機台', () => {
     const sim = sim1([]);
     sim.enqueue({ type: 'MOVE', cell: { x: 0, y: 0 } });
