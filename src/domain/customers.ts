@@ -102,6 +102,31 @@ export function generateCandidates(
   return list;
 }
 
+/**
+ * 保底營業的固定需求（GDD 6.5「縮減營業採固定 4 杯低量需求」）：
+ * 全部是外帶美式，用送的豆子和外帶杯就能做完；一定接受價格、不內用、不改點，
+ * 平均分散在營業時段，讓一個人來得及做。
+ */
+export function rescueCandidates(content: Content, count: number, serviceSec: number): Candidate[] {
+  const spawnEnd = serviceSec * content.customers.demand.spawnEndFraction;
+  const segment: SegmentId = 'OFFICE';
+  const list: Candidate[] = [];
+  for (let i = 0; i < count; i++) {
+    const frac = (i + 0.5) / count;
+    list.push({
+      id: `R${i + 1}`,
+      arriveTick: secToTicks(2 + frac * 0.8 * (spawnEnd - 2)),
+      segment,
+      product: 'DR01',
+      acceptRoll: 0,
+      dineInRoll: 1,
+      takeoutRoll: 0,
+      substituteRoll: 1,
+    });
+  }
+  return list;
+}
+
 /** 各品項預估需求（已含價格接受率），給打烊預報與建議進貨用。 */
 export function expectedDemandByProduct(
   content: Content,

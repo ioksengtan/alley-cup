@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeBot } from '../../src/dev/bot';
-import { applyRestockChoice, checkPlan, fixedCostDue, RESTOCK_IDS, STOCK_IDS, suggestPurchase } from '../../src/domain/daily_plan';
+import { makeLot } from '../../src/domain/inventory';
+import { applyRestockChoice, checkPlan, fixedCostDue, minStockCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase } from '../../src/domain/daily_plan';
 import { content, newSession } from '../helpers/fixtures';
 
 describe('防破產：保底營業（GDD 6.5）', () => {
@@ -64,5 +65,47 @@ describe('保底開店的計畫與固定費', () => {
     expect(r.ok).toBe(false);
     plan.purchase.BEAN = 2; // 18 元
     expect(checkPlan(content, s.state, plan).ok).toBe(true);
+  });
+});
+
+function rescueSession(seed: string, cash = 20) {
+  const s = newSession(seed);
+  s.state.cash = cash;
+  s.state.day = 2;
+  s.state.tutorialDone = true;
+  s.state.lots = [];
+  const plan = structuredClone(s.draft);
+  plan.rescue = true;
+  for (const id of STOCK_IDS) plan.purchase[id] = 0;
+  return { s, plan };
+}
+
+describe('保底營業的需求（第二輪審查 P1）', () => {
+  it('保底日是 4 筆固定的外帶美式，用送的 4 份豆和 4 個杯子就能全部做完', () => {
+    for (let i = 0; i < 10; i++) {
+      const { s, plan } = rescueSession('rescue-demand-' + i);
+      expect(s.confirmPlan(plan)).toEqual({ ok: true });
+      const sim = s.sim!;
+      expect(sim.candidates).toHaveLength(content.economy.rescue.customers);
+      expect(sim.candidates.every((c) => c.product === 'DR01')).toBe(true);
+      sim.runUntilDone(20000, makeBot());
+      expect(sim.completedCount, `seed ${i}`).toBe(4);
+      expect(sim.events.some((e) => e.type === 'out_of_stock' || e.type === 'price_rejected' || e.type === 'customer_lost')).toBe(false);
+    }
+  });
+});
+
+describe('最低備貨判斷（第二輪審查 P2）', () => {
+  it('付得起固定費但買不起 4 份豆和 4 個杯子時，可以選保底', () => {
+    const { s } = rescueSession('min-stock', 130); // 130 − 100 = 30 < 4×9 + 4×3 = 48
+    expect(minStockCost(content, s.state)).toBe(48);
+    expect(s.canRescue).toBe(true);
+    s.state.cash = 148;
+    expect(s.canRescue).toBe(false);
+    // 倉庫已有的貨會扣掉
+    s.state.cash = 130;
+    s.state.lots = [makeLot('L1', 'BEAN', 4, 9, 2, 30)];
+    expect(minStockCost(content, s.state)).toBe(12);
+    expect(s.canRescue).toBe(false);
   });
 });

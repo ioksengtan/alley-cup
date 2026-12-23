@@ -6,6 +6,7 @@ import {
   pacePhase,
   expectedCandidates,
   generateCandidates,
+  rescueCandidates,
   segmentById,
   type Candidate,
 } from '../domain/customers';
@@ -275,8 +276,9 @@ export class DaySim {
       this.game.lots.push(makeLot(`RESCUE${this.day}C`, 'TAKEOUT_CUP', r.freeCups, 0, this.day, 1));
     }
 
-    const count = plan.rescue ? e.rescue.customers : expectedCandidates(content, opening.reputation);
-    this.candidates = generateCandidates(content, this.seed, count, e.serviceSec);
+    this.candidates = plan.rescue
+      ? rescueCandidates(content, e.rescue.customers, e.serviceSec)
+      : generateCandidates(content, this.seed, expectedCandidates(content, opening.reputation), e.serviceSec);
 
     // 開店前把貨架補到容量（從倉庫拿）。
     for (const r of ['RET01', 'RET02'] as RetailId[]) {
