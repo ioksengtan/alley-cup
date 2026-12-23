@@ -66,6 +66,7 @@ export interface StationSpec {
   wasteAfterSec?: number | null;
   capacity?: number;
   carryMax?: number;
+  deliverSec?: number;
   product?: RetailId;
 }
 
@@ -132,6 +133,7 @@ export interface ReviewCard {
 export interface DayMetrics {
   effectiveTicks: number;
   walkTicks: number;
+  stationWaitTicks: number;
   stationBusyTicks: Partial<Record<StationId, number>>;
   successWaitTicks: number[];
   failWaitTicks: number[];

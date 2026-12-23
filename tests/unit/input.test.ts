@@ -86,6 +86,15 @@ describe('資料檔驗證', () => {
   it('正常資料可以載入', () => {
     expect(() => loadContent(raw())).not.toThrow();
   });
+  it('配置校驗：封住服務格或入口會被拒絕並說明原因（GDD 8.2）', () => {
+    const r = raw();
+    const rows = (r.map as { rows: string[] }).rows;
+    rows[2] = '####.....#'; // 封住磨豆、義式、奶泡前面那排
+    expect(() => loadContent(r)).toThrow(/走不到/);
+    const r2 = raw();
+    (r2.map as { rows: string[] }).rows[9] = '##########';
+    expect(() => loadContent(r2)).toThrow(/顧客從入口走不到/);
+  });
   it('錯誤會指出檔名與欄位', () => {
     const r = raw();
     (r.recipes as { basePrice: number }[])[0]!.basePrice = -5;

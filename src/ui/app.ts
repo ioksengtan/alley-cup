@@ -1,6 +1,6 @@
 import { GameClock, TICKS_PER_SEC } from '../core/game_clock';
 import { GameSession } from '../core/session';
-import type { Command, DaySim } from '../core/simulation';
+import { DaySim as DaySimClass, type Command, type DaySim } from '../core/simulation';
 import type { Content } from '../domain/content';
 import { acceptanceProbability } from '../domain/customers';
 import { checkPlan, clampPrice, forecast, priceBounds, purchaseCost, STOCK_IDS, suggestPurchase } from '../domain/daily_plan';
@@ -10,7 +10,11 @@ import { reportStats } from '../domain/report';
 import type { DayPlan, DayReport, StationId, StockId } from '../domain/types';
 import { clearSave, exportSave, readSave } from '../persistence/game_save';
 import type { SaveStore } from '../persistence/save_store';
+import { DEFAULT_VIEW, type ViewMode } from '../presentation/projection';
 import { createGame } from '../presentation/world_scene';
+
+const VIEW_KEY = 'alley-cup.view';
+const VIEW_NAME: Record<ViewMode, string> = { iso: '斜俯視', top: '正俯視' };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string | number) =>
@@ -56,6 +60,7 @@ export class App {
   private reportShown = false;
   private dev: boolean;
   private notice: string | null;
+  private view: ViewMode;
 
   constructor(
     private readonly content: Content,
@@ -63,6 +68,15 @@ export class App {
     opts: { seed: string; dev: boolean },
   ) {
     this.dev = opts.dev;
+    const urlView = new URLSearchParams(globalThis.location?.search ?? '').get('view');
+    let saved: string | null = null;
+    try {
+      saved = store.get(VIEW_KEY);
+    } catch {
+      saved = null;
+    }
+    const pick = urlView ?? saved;
+    this.view = pick === 'top' || pick === 'iso' ? pick : DEFAULT_VIEW;
     const res = GameSession.resume(content, store, opts.seed);
     this.session = res.session;
     this.notice = res.note;
@@ -70,6 +84,7 @@ export class App {
       content,
       clock: this.clock,
       getSim: () => (this.session.stage === 'SERVICE' ? this.session.sim : null),
+      getView: () => this.view,
       highlight: () => this.highlight(),
       onCommand: (cmd) => this.command(cmd),
       afterFrame: () => this.afterFrame(),
@@ -100,6 +115,7 @@ export class App {
   private bindControls(): void {
     $('btn-pause').addEventListener('click', () => this.pause());
     $('btn-act').addEventListener('click', () => this.command({ type: 'INTERACT_HERE' }));
+    $('btn-serve').addEventListener('click', () => this.command({ type: 'INTERACT', target: 'SERVE' }));
     $('btn-discard').addEventListener('click', () => this.command({ type: 'DISCARD' }));
     $('btn-cancel').addEventListener('click', () => this.command({ type: 'CANCEL_TASKS' }));
     window.addEventListener('keydown', (e) => {
@@ -121,7 +137,8 @@ export class App {
       if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'Enter') {
         e.preventDefault();
         if (!e.repeat) this.command({ type: 'INTERACT_HERE' });
-      } else if (e.code === 'KeyQ') this.command({ type: 'DISCARD' });
+      } else if (e.code === 'KeyF') this.command({ type: 'INTERACT', target: 'SERVE' });
+      else if (e.code === 'KeyQ') this.command({ type: 'DISCARD' });
       else if (e.code === 'KeyX') this.command({ type: 'CANCEL_TASKS' });
     });
     window.addEventListener('keyup', (e) => {
@@ -147,12 +164,23 @@ export class App {
         <p class="muted">時間、客人耐心和機台都停住了。</p>
         <div class="cta">
           <button class="primary" id="p-resume">繼續</button>
+          ${this.viewToggleHtml('p')}
           <button id="p-help">操作說明</button>
           <button id="p-restart">重開今天</button>
+          <button id="p-menu">回主選單</button>
         </div>
         <div id="p-extra"></div>
       </div>`;
     $('p-resume').onclick = () => this.resume();
+    this.bindViewToggle('p');
+    $('p-menu').onclick = () => {
+      $('p-extra').innerHTML = `<div class="card"><p>今天還沒結算，回主選單後再繼續會從今天開店前重來。</p><div class="cta" style="margin-top:10px"><button id="p-menu-yes" class="primary">回主選單</button></div></div>`;
+      $('p-menu-yes').onclick = () => {
+        this.clock.resume();
+        this.session.replayLatest();
+        this.showTitle(true);
+      };
+    };
     $('p-help').onclick = () => ($('p-extra').innerHTML = helpHtml());
     $('p-restart').onclick = () => {
       $('p-extra').innerHTML = `<div class="card"><p>今天的營業會作廢，回到今天開店前的計畫頁（進貨會退回重選）。</p><div class="cta" style="margin-top:10px"><button id="p-restart-yes" class="primary">確定重開</button></div></div>`;
@@ -162,6 +190,36 @@ export class App {
         this.showPlan();
       };
     };
+  }
+
+  private viewToggleHtml(prefix: string): string {
+    return `<div><p class="muted" style="margin-bottom:4px">視角（同一間店，只換畫法）</p><div class="seg" role="group" aria-label="視角">
+      ${(['iso', 'top'] as ViewMode[]).map((v) => `<button id="${prefix}-view-${v}" aria-pressed="${this.view === v}">${VIEW_NAME[v]}${v === DEFAULT_VIEW ? '（規格首選）' : '（備案）'}</button>`).join('')}
+    </div></div>`;
+  }
+
+  private bindViewToggle(prefix: string): void {
+    for (const v of ['iso', 'top'] as ViewMode[]) {
+      const b = document.getElementById(`${prefix}-view-${v}`);
+      if (!b) continue;
+      b.onclick = () => {
+        this.setView(v);
+        for (const w of ['iso', 'top'] as ViewMode[]) document.getElementById(`${prefix}-view-${w}`)?.setAttribute('aria-pressed', String(w === v));
+      };
+    }
+  }
+
+  private setView(v: ViewMode): void {
+    this.view = v;
+    try {
+      this.store.set(VIEW_KEY, v);
+    } catch {
+      /* 偏好存不了就只在這次有效 */
+    }
+  }
+
+  get currentView(): ViewMode {
+    return this.view;
   }
 
   private resume(): void {
@@ -276,14 +334,20 @@ export class App {
     const banner = $('banner');
     if (sim.tutorial.active) {
       const hint = suggestNext(sim);
-      const step = Math.min(sim.tutorial.step, 3);
-      const titles = ['', '第 1 杯：美式', '第 2 杯：拿鐵', '第 3 杯：內用 + 洗杯'];
+      const script = DaySimClass.TUTORIAL_SCRIPT;
+      const step = Math.max(1, Math.min(sim.tutorial.step, script.length));
+      const titles = ['', ...script.map((s) => s.title)];
       banner.hidden = false;
-      banner.innerHTML = `<span class="step">教學 ${step}/3<br>${titles[step] ?? ''}</span><span class="txt">${esc(hint.text)}</span><button id="btn-skip">跳過教學</button>`;
+      banner.innerHTML = `<span class="step">教學 ${step}/${script.length}<br>${titles[step] ?? ''}</span><span class="txt">${esc(hint.text)}</span><button id="btn-skip">跳過教學</button>`;
       $('btn-skip').onclick = () => this.command({ type: 'SKIP_TUTORIAL' });
     } else if (sim.phase === 'OPENING') {
       banner.hidden = false;
-      banner.innerHTML = `<span class="txt">${mmss(sim.secondsLeft)} 後開店。客人會在 180 秒內陸續上門，開店前可以先磨豆。</span>`;
+      const f = forecast(this.content, sim.opening.reputation, sim.game.lattePrice);
+      const warns: string[] = [];
+      if (sim.stock('FRESH_MILK') < Math.ceil(f.consumption.FRESH_MILK)) warns.push('鮮奶可能不夠');
+      if (sim.stock('BEAN') < Math.ceil(f.consumption.BEAN)) warns.push('咖啡豆可能不夠');
+      if (sim.stock('TAKEOUT_CUP') < Math.ceil(f.consumption.TAKEOUT_CUP)) warns.push('外帶杯可能不夠');
+      banner.innerHTML = `<span class="txt">${mmss(sim.secondsLeft)} 後開店，預計 ${f.low}–${f.high} 位客人點單。${warns.length ? `注意：${warns.join('、')}。` : '開店前可以先磨豆。'}</span>`;
     } else if (sim.phase === 'CLOSE') {
       banner.hidden = false;
       banner.innerHTML = `<span class="txt">打烊收尾：不再進新客，${Math.ceil(sim.secondsLeft)} 秒內把手上的單做完。</span>`;
@@ -317,6 +381,7 @@ export class App {
           ${hasSave ? '<button id="t-new">重新開始新遊戲</button>' : ''}
           <button id="t-help">操作說明</button>
         </div>
+        ${this.viewToggleHtml('t')}
         <div id="t-extra"></div>
       </div>`);
     $('t-continue')?.addEventListener('click', () => this.afterTitle());
@@ -326,6 +391,7 @@ export class App {
       $('t-new-yes').onclick = () => this.newGame();
     });
     $('t-help').addEventListener('click', () => ($('t-extra').innerHTML = helpHtml()));
+    this.bindViewToggle('t');
   }
 
   private afterTitle(): void {
@@ -352,10 +418,10 @@ export class App {
     const lost = m.lost;
     const done3 = r.day === 3;
     this.show(`
-      <div class="sheet">
-        <h2>Day ${r.day} 結算</h2>
-        ${done3 ? '<div class="note">三天原型跑完了！可以繼續經營 Day 4，或重玩今天換個做法比較看看。</div>' : ''}
-        <div class="card big3">
+      <div class="sheet two">
+        <h2 class="wide">Day ${r.day} 結算</h2>
+        ${done3 ? '<div class="note wide">三天原型跑完了！可以繼續經營 Day 4，或重玩今天換個做法比較看看。</div>' : ''}
+        <div class="card big3 wide">
           <div><b>${money(r.revenue)}</b><span>營業額</span></div>
           <div><b class="${r.profit >= 0 ? 'pos' : 'neg'}">${r.profit >= 0 ? '+' : ''}${money(r.profit)}</b><span>利潤</span></div>
           <div><b>${money(r.cashEnd)}</b><span>現金</span></div>
@@ -391,16 +457,18 @@ export class App {
           <div><span>等太久離開</span><span>${lost.queue_timeout + lost.order_timeout}</span></div>
           <div><span>沒座位 / 隊伍滿</span><span>${lost.no_seat} / ${lost.queue_full}</span></div>
           <div><span>接單完成率</span><span>${st.completion}%</span></div>
-          <div><span>成功客等待中位</span><span>${st.medianWaitSec} 秒</span></div>
+          <div><span>等待中位（成功 / 放棄）</span><span>${st.medianWaitSec} / ${st.medianFailWaitSec} 秒</span></div>
           <div><span>走路時間比例</span><span>${st.walkPct}%</span></div>
+          <div><span>在站前等機器</span><span>${st.stationWaitSec} 秒</span></div>
+          <div><span>浪費率</span><span>${st.wastePct}%</span></div>
           <p class="muted">工作站使用率：${util}</p>
         </div>
-        <div class="cta">
+        <div class="cta wide">
           <button class="primary" id="r-next">下一步：Day ${r.day + 1} 計畫</button>
           <button id="r-replay">重玩 Day ${r.day}（同一批客人）</button>
           ${this.dev ? '<button id="r-export">複製本日日誌（開發）</button>' : ''}
         </div>
-        <div id="r-extra"></div>
+        <div id="r-extra" class="wide"></div>
       </div>`);
     $('r-next').onclick = () => {
       this.session.goToPlan();
@@ -453,7 +521,7 @@ export class App {
         const have = qtyValidOn(state.lots, id, state.day);
         const expiringTomorrow = state.lots.filter((l) => l.stockId === id && l.expiryDay === state.day).reduce((a, l) => a + l.qty, 0);
         return `<div class="stepper">
-          <div class="name"><b>${spec.name}</b><span>在庫 ${have}${expiringTomorrow ? `（${expiringTomorrow} 份今天收店後到期）` : ''}・建議 +${sug[id]}・每份 ${spec.unitCost} 元${spec.shelfLifeDays ? `・保存 ${spec.shelfLifeDays} 天` : ''}</span></div>
+          <div class="name"><b>${spec.name}</b><span>在庫 ${have}${expiringTomorrow ? `（${expiringTomorrow} 份今天收店後到期）` : ''}・預估用 ${Math.round(f.consumption[id])}・建議 +${sug[id]}・每份 ${spec.unitCost} 元${spec.shelfLifeDays ? `・保存 ${spec.shelfLifeDays} 天` : ''}</span></div>
           <button data-dec="${id}" aria-label="${spec.name}少一份">−</button>
           <span class="val" aria-live="polite">+${plan.purchase[id]}</span>
           <button data-inc="${id}" aria-label="${spec.name}多一份">＋</button>
@@ -461,10 +529,10 @@ export class App {
       };
       const prev = s.lastReport && s.lastReport.day === state.day - 1 ? s.lastReport : null;
       this.show(`
-        <div class="sheet">
-          <h2>Day ${state.day} 開店計畫</h2>
-          ${prev ? `<p class="muted">昨天：營業額 ${money(prev.revenue)}・利潤 ${money(prev.profit)}・${prev.diagnosis[0] ? esc(prev.diagnosis[0].title) : ''}</p>` : ''}
-          ${isFirst ? '<div class="note">第一次開店，已經照預設方案幫你備好貨。豆子和鮮奶可以自己改。</div>' : ''}
+        <div class="sheet two">
+          <h2 class="wide">Day ${state.day} 開店計畫</h2>
+          ${prev ? `<p class="muted wide">昨天：營業額 ${money(prev.revenue)}・利潤 ${money(prev.profit)}・${prev.diagnosis[0] ? esc(prev.diagnosis[0].title) : ''}</p>` : ''}
+          ${isFirst ? '<div class="note wide">第一次開店，已經照預設方案幫你備好貨。豆子和鮮奶可以自己改。</div>' : ''}
           <div class="card">
             <h3>明日預報</h3>
             <p>預計 <b>${f.low}–${f.high}</b> 位客人點單（口碑 ★${state.reputation.toFixed(1)}）。實際會受價格和排隊影響。</p>
@@ -495,9 +563,9 @@ export class App {
             <div><span>今天固定費（收店時付）</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
             <div><b>進貨後現金</b><b>${money(state.cash - cost)}</b></div>
           </div>
-          ${check.ok ? '' : `<p class="err">${esc(check.reason)}</p>`}
-          ${s.canRescue ? `<label class="check"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：送 4 份豆和 4 個外帶杯，只來 4 位客人，固定費 30（不計目標）。</span></label>` : ''}
-          <div class="cta">
+          ${check.ok ? '' : `<p class="err wide">${esc(check.reason)}</p>`}
+          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：送 4 份豆和 4 個外帶杯，只來 4 位客人，固定費 30（不計目標）。</span></label>` : ''}
+          <div class="cta wide">
             <button class="primary" id="pl-go" ${check.ok ? '' : 'disabled'}>確認計畫並開店</button>
             ${s.lastPlayed && s.lastPlayed.day === state.day - 1 ? `<button id="pl-replay">改成重玩 Day ${state.day - 1}</button>` : ''}
           </div>

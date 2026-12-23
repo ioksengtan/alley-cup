@@ -29,17 +29,18 @@
         <div class="hand">
           <span class="label">手上</span>
           <span id="held" class="held">空手</span>
+          <button id="btn-discard" class="danger-ghost small-btn" aria-label="丟棄手上的東西">丟棄</button>
         </div>
         <div class="tasks">
           <span class="label">待辦</span>
           <span id="tasklist" class="tasklist">—</span>
-          <button id="btn-cancel" class="ghost" aria-label="取消待辦">取消</button>
+          <button id="btn-cancel" class="ghost small-btn" aria-label="取消待辦">取消</button>
         </div>
         <div class="buttons">
-          <button id="btn-act" class="primary" aria-label="操作身邊的站點">操作</button>
-          <button id="btn-discard" class="danger-ghost" aria-label="丟棄手上的東西">丟棄</button>
+          <button id="btn-act" class="primary" aria-label="取物或操作身邊的站點">取物/操作</button>
+          <button id="btn-serve" aria-label="到出餐台交餐">交餐</button>
         </div>
-        <div class="keys">WASD / 方向鍵 移動 · 空白鍵或 E 操作 · Q 丟棄 · X 取消 · Esc 暫停</div>
+        <div class="keys">WASD / 方向鍵 移動 · 空白鍵或 E 取物/操作 · F 交餐 · Q 丟棄 · X 取消 · Esc 暫停</div>
       </footer>
       <div id="overlay" hidden></div>
     </div>

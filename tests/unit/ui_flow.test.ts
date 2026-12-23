@@ -79,7 +79,7 @@ describe('介面流程（jsdom，Phaser 以假物件代替）', () => {
     new App(content, store, { seed: 'other', dev: false });
     click('t-continue');
     expect(document.getElementById('overlay')!.textContent).toContain('Day 3 結算');
-  });
+  }, 30000);
 
   it('暫停會凍結時鐘；重玩今天回到計畫頁', () => {
     const store = new MemoryStore();

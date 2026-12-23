@@ -37,13 +37,18 @@ export function suggestNext(sim: DaySim): Hint {
           : { station: 'CASHIER', text: '先接一張拿鐵單' };
       case 'DIRTY_CUP':
         return { station: 'WASH', text: '把髒杯拿到洗杯台' };
-      case 'GOODS':
+      case 'GOODS': {
+        const shelfId = held.product === 'RET01' ? 'SHELF_A' : 'SHELF_B';
+        const cap = sim.content.stations[shelfId].capacity ?? 3;
+        if (held.product && sim.shelf[held.product] >= cap) return { station: 'STORAGE', text: '貨架滿了，把多的貨放回倉庫' };
         return {
           station: held.product === 'RET01' ? 'SHELF_A' : 'SHELF_B',
           text: `把${held.product === 'RET01' ? '牛奶' : '餅乾'}補到貨架`,
         };
+      }
     }
   }
+  if (sim.deliverableSlot() !== null) return { station: 'SERVE', text: '飲料好了！點出餐台（或等餐的客人）交餐' };
   if (st.ESPRESSO.phase === 'READY') return { station: 'ESPRESSO', text: '濃縮好了，拿起來（越快品質越好）' };
   if (st.MILK.phase === 'READY' && cupNeeds('milk')) return { station: 'MILK', text: '奶泡好了，拿起來' };
   if (st.GRINDER.phase === 'READY' && st.ESPRESSO.phase === 'EMPTY') return { station: 'GRINDER', text: '咖啡粉磨好了，拿起來' };
@@ -52,6 +57,7 @@ export function suggestNext(sim: DaySim): Hint {
     const isRetail = c && (c.product === 'RET01' || c.product === 'RET02');
     return { station: 'CASHIER', text: isRetail ? '客人拿了貨要結帳，點收銀台' : '客人來了！點收銀台接單' };
   }
+  if (sim.tutorialNeedsRestock) return { station: 'STORAGE', text: '牛奶架少了一瓶：點倉庫拿貨，再點牛奶架補上' };
   const needEspresso = cupNeeds('espresso');
   const espressoInFlight =
     st.GRINDER.phase === 'PROCESSING' || st.GRINDER.phase === 'READY' || st.ESPRESSO.phase === 'PROCESSING';

@@ -26,6 +26,7 @@ describe('Phaser 畫面（node-canvas）', () => {
       content,
       clock,
       getSim: () => sim,
+      getView: () => (process.env.VIEW === 'top' ? 'top' : 'iso'),
       highlight: () => (sim.tutorial.active ? suggestNext(sim).station : null),
       onCommand: (c) => cmds.push(c),
       afterFrame: () => undefined,
@@ -51,6 +52,16 @@ describe('Phaser 畫面（node-canvas）', () => {
     }
     expect(errors).toEqual([]);
     expect(n).toBe(4);
+    // 點擊對位：點每個站點的畫面中心都會對到該站點（兩種視角）
+    const scene = game.scene.getScene('world') as unknown as {
+      resolveTap: (s: DaySim, x: number, y: number) => Command | null;
+      stationCenter: (id: string) => { x: number; y: number };
+    };
+    const fresh = new DaySim(content, state, plan);
+    for (const id of Object.keys(content.map.stations)) {
+      const c = scene.stationCenter(id);
+      expect(scene.resolveTap(fresh, c.x, c.y), `${process.env.VIEW ?? 'iso'} ${id}`).toEqual({ type: 'INTERACT', target: id });
+    }
     game.destroy(true);
   });
 });

@@ -12,13 +12,22 @@ function sim1(cands = [cand('A')]) {
 const serviceStart = () => secToTicks(content.economy.openingSec);
 
 describe('P0-06 耐心與機台', () => {
-  it('排隊耐心 38 秒到就離開（排隊逾時）', () => {
-    const sim = sim1();
-    runUntil(sim, (s) => s.customers.length > 0);
+  it('零售客進入結帳隊伍就開始耐心倒數，55 秒到就離開', () => {
+    const sim = sim1([cand('R', { segment: 'ELDER', product: 'RET01' })]);
+    runUntil(sim, (s) => s.queue.length > 0, 2000);
     const joined = sim.tick;
-    runUntil(sim, (s) => s.metrics.lost.queue_timeout > 0, 2000);
+    runUntil(sim, (s) => s.metrics.lost.queue_timeout > 0, 3000);
     expect(sim.metrics.lost.queue_timeout).toBe(1);
-    expect(Math.abs(sim.tick - joined - secToTicks(38))).toBeLessThanOrEqual(2);
+    expect(Math.abs(sim.tick - joined - secToTicks(55))).toBeLessThanOrEqual(2);
+    expect(sim.shelf.RET01).toBe(3); // 預留的貨放回貨架
+  });
+
+  it('咖啡客排隊時還沒確認點單，不會因等太久離開（GDD 5.2）', () => {
+    const sim = sim1();
+    runUntil(sim, (s) => s.queue.length > 0);
+    for (let i = 0; i < secToTicks(60); i++) sim.step();
+    expect(sim.queue).toHaveLength(1);
+    expect(sim.metrics.lost.queue_timeout).toBe(0);
   });
 
   it('接單後 38 秒沒交餐就取消，不收款', () => {
@@ -65,6 +74,7 @@ describe('P0-06 耐心與機台', () => {
     sim.enqueue({ type: 'INTERACT', target: 'ESPRESSO' });
     runUntil(sim, (s) => s.player.tasks.length === 0 && !s.player.action && s.held?.kind === 'ESPRESSO', 800);
     sim.enqueue({ type: 'INTERACT', target: 'SERVE' });
+    sim.enqueue({ type: 'INTERACT', target: 'SERVE' }); // 交餐
     runUntil(sim, (s) => s.metrics.delivered === 1, 800);
     const delivered = sim.events.filter((e) => e.type === 'order_delivered');
     expect(delivered).toHaveLength(1);
@@ -91,8 +101,8 @@ describe('P0-07 暫停與背景', () => {
   });
 
   it('模擬只在被呼叫 step 時前進（耐心、加工都綁遊戲 tick）', () => {
-    const sim = sim1();
-    runUntil(sim, (s) => s.queue.length > 0);
+    const sim = sim1([cand('R', { segment: 'ELDER', product: 'RET01' })]);
+    runUntil(sim, (s) => s.queue.length > 0, 2000);
     const c = sim.customer(sim.queue[0]!)!;
     const before = c.patienceLeft;
     // 30 秒真實時間過去但沒有 step：不變

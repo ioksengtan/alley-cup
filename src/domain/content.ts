@@ -155,6 +155,27 @@ export function loadContent(raw = {
     if (!mapStations[id as StationId]) fail('map_initial.json', 'stations', `地圖缺少站點 ${id}`);
   }
 
+  const map: MapSpec = {
+    id: m.id,
+    width,
+    height,
+    walls,
+    spawn: toCell(m.spawn, 'map_initial.json', 'spawn'),
+    door: toCell(m.door, 'map_initial.json', 'door'),
+    stations: mapStations,
+    queueCells: m.queueCells.map((q, i) => toCell(q, 'map_initial.json', `queueCells[${i}]`)),
+    pickupCells: m.pickupCells.map((q, i) => toCell(q, 'map_initial.json', `pickupCells[${i}]`)),
+    seatCells: {
+      TABLE_1: toCell(m.seatCells.TABLE_1, 'map_initial.json', 'seatCells.TABLE_1'),
+      TABLE_2: toCell(m.seatCells.TABLE_2, 'map_initial.json', 'seatCells.TABLE_2'),
+    },
+    shelfBrowseCells: {
+      SHELF_A: toCell(m.shelfBrowseCells.SHELF_A, 'map_initial.json', 'shelfBrowseCells.SHELF_A'),
+      SHELF_B: toCell(m.shelfBrowseCells.SHELF_B, 'map_initial.json', 'shelfBrowseCells.SHELF_B'),
+    },
+  };
+  validateLayout(map);
+
   return {
     version: CONTENT_VERSION,
     recipes,
@@ -170,26 +191,51 @@ export function loadContent(raw = {
       walkSpeed: c.walkSpeed,
     },
     economy: raw.economy as Content['economy'],
-    map: {
-      id: m.id,
-      width,
-      height,
-      walls,
-      spawn: toCell(m.spawn, 'map_initial.json', 'spawn'),
-      door: toCell(m.door, 'map_initial.json', 'door'),
-      stations: mapStations,
-      queueCells: m.queueCells.map((q, i) => toCell(q, 'map_initial.json', `queueCells[${i}]`)),
-      pickupCells: m.pickupCells.map((q, i) => toCell(q, 'map_initial.json', `pickupCells[${i}]`)),
-      seatCells: {
-        TABLE_1: toCell(m.seatCells.TABLE_1, 'map_initial.json', 'seatCells.TABLE_1'),
-        TABLE_2: toCell(m.seatCells.TABLE_2, 'map_initial.json', 'seatCells.TABLE_2'),
-      },
-      shelfBrowseCells: {
-        SHELF_A: toCell(m.shelfBrowseCells.SHELF_A, 'map_initial.json', 'shelfBrowseCells.SHELF_A'),
-        SHELF_B: toCell(m.shelfBrowseCells.SHELF_B, 'map_initial.json', 'shelfBrowseCells.SHELF_B'),
-      },
-    },
+    map,
   };
+}
+
+/**
+ * GDD 8.2：配置需確認店長能走到每個必要工作站，顧客能從入口走到排隊、取餐、座位、貨架。
+ * 不合格就拒絕載入並指出哪一格。
+ */
+export function validateLayout(map: MapSpec): void {
+  const key = (c: Cell) => `${c.x},${c.y}`;
+  const stationCells = new Set(Object.values(map.stations).map((s) => key(s.cell)));
+  const passable = (c: Cell) =>
+    c.x >= 0 && c.y >= 0 && c.x < map.width && c.y < map.height && !map.walls[c.y]![c.x] && !stationCells.has(key(c));
+  const reach = (from: Cell) => {
+    const seen = new Set<string>([key(from)]);
+    const q = [from];
+    while (q.length) {
+      const c = q.shift()!;
+      for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const n = { x: c.x + d[0], y: c.y + d[1] };
+        if (passable(n) && !seen.has(key(n))) {
+          seen.add(key(n));
+          q.push(n);
+        }
+      }
+    }
+    return seen;
+  };
+  if (!passable(map.spawn)) fail('map_initial.json', 'spawn', '出生點被擋住');
+  const fromSpawn = reach(map.spawn);
+  for (const [id, s] of Object.entries(map.stations)) {
+    if (!s.access.some((a) => fromSpawn.has(key(a)))) fail('map_initial.json', `stations.${id}.access`, `店長走不到「${id}」的服務格`);
+  }
+  const fromDoor = reach(map.door);
+  const customerCells: [string, Cell[]][] = [
+    ['queueCells', map.queueCells],
+    ['pickupCells', map.pickupCells],
+    ['seatCells', Object.values(map.seatCells)],
+    ['shelfBrowseCells', Object.values(map.shelfBrowseCells)],
+  ];
+  for (const [field, cells] of customerCells) {
+    cells.forEach((c, i) => {
+      if (!fromDoor.has(key(c))) fail('map_initial.json', `${field}[${i}]`, `顧客從入口走不到 (${c.x},${c.y})`);
+    });
+  }
 }
 
 let cached: Content | null = null;

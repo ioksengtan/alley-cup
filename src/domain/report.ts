@@ -93,6 +93,8 @@ export function reportStats(rep: DayReport): {
   medianFailWaitSec: number;
   completion: number;
   utilization: Record<string, number>;
+  stationWaitSec: number;
+  wastePct: number;
 } {
   const m = rep.metrics;
   const eff = Math.max(1, m.effectiveTicks);
@@ -104,5 +106,8 @@ export function reportStats(rep: DayReport): {
     medianFailWaitSec: Math.round(median(m.failWaitTicks) / TICKS_PER_SEC),
     completion: m.accepted ? Math.round((m.delivered / m.accepted) * 100) : 0,
     utilization: util,
+    stationWaitSec: Math.round((m.stationWaitTicks ?? 0) / TICKS_PER_SEC),
+    // GDD 8.3：浪費率 = 浪費成本 /（COGS + 浪費成本）
+    wastePct: rep.cogs + rep.waste > 0 ? Math.round((rep.waste / (rep.cogs + rep.waste)) * 100) : 0,
   };
 }

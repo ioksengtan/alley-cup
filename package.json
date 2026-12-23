@@ -1,7 +1,7 @@
 {
   "name": "alley-cup",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "《巷口一杯》P0 三天灰盒可玩原型",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "render": "vitest run -c vitest.render.config.ts"
+    "render": "VIEW=iso vitest run -c vitest.render.config.ts && VIEW=top vitest run -c vitest.render.config.ts"
   },
   "dependencies": {
     "phaser": "3.90.0"

@@ -133,7 +133,8 @@ export type ActionKind =
   | 'RETURN_GOODS'
   | 'RESTOCK'
   | 'TAKE_DIRTY'
-  | 'DROP_DIRTY';
+  | 'DROP_DIRTY'
+  | 'DELIVER';
 
 export interface PlayerAction {
   kind: ActionKind;
@@ -305,6 +306,7 @@ export class DaySim {
     this.metrics = {
       effectiveTicks: 0,
       walkTicks: 0,
+      stationWaitTicks: 0,
       stationBusyTicks: {},
       successWaitTicks: [],
       failWaitTicks: [],
@@ -393,8 +395,7 @@ export class DaySim {
     this.updatePlayer();
     // 5. 站點計時
     this.updateStations();
-    // 6. 交付
-    this.tryDeliveries();
+    // 6. 交付：GDD 3.2 由玩家點出餐台或客人交餐（見 DELIVER 動作）
     // 7. 顧客（移動、耐心、離開）
     this.updateCustomers();
     // 8. 統計
@@ -534,17 +535,26 @@ export class DaySim {
 
   // ───────────── 教學 ─────────────
 
-  private static readonly TUTORIAL_SCRIPT: { segment: SegmentId; product: ProductId; dineIn: boolean }[] = [
-    { segment: 'OFFICE', product: 'DR01', dineIn: false },
-    { segment: 'OFFICE', product: 'DR02', dineIn: false },
-    { segment: 'STUDENT', product: 'DR01', dineIn: true },
+  /** GDD 2.3：教學依序演示美式、拿鐵、結帳與補貨、洗杯。 */
+  static readonly TUTORIAL_SCRIPT: { segment: SegmentId; product: ProductId; dineIn: boolean; title: string }[] = [
+    { segment: 'OFFICE', product: 'DR01', dineIn: false, title: '美式' },
+    { segment: 'OFFICE', product: 'DR02', dineIn: false, title: '拿鐵' },
+    { segment: 'ELDER', product: 'RET01', dineIn: false, title: '結帳＋補貨' },
+    { segment: 'STUDENT', product: 'DR01', dineIn: true, title: '內用＋洗杯' },
   ];
+
+  /** 教學中零售那一步之後，要把牛奶架補滿才進下一步。 */
+  get tutorialNeedsRestock(): boolean {
+    const t = this.tutorial;
+    const cap = this.content.stations.SHELF_A.capacity ?? 3;
+    return t.active && t.spawned === 3 && this.shelf.RET01 < cap && this.storageAvailable('RET01') > 0;
+  }
 
   private updateTutorial(): void {
     const t = this.tutorial;
     const script = DaySim.TUTORIAL_SCRIPT;
     const tutorialCustomersLeft = this.customers.some((c) => c.tutorial);
-    if (t.spawned < script.length && !tutorialCustomersLeft) {
+    if (t.spawned < script.length && !tutorialCustomersLeft && !this.tutorialNeedsRestock) {
       const s = script[t.spawned]!;
       const cand: Candidate = {
         id: `T${t.spawned + 1}`,
@@ -561,7 +571,7 @@ export class DaySim {
       this.spawnCustomer(cand, true);
       return;
     }
-    // 第三位內用客離開、桌上髒杯洗好後結束教學。
+    // 最後一位內用客離開、桌上髒杯洗好後結束教學。
     if (
       t.spawned >= script.length &&
       !tutorialCustomersLeft &&
@@ -955,6 +965,7 @@ export class DaySim {
     if (outcome === 'wait') {
       p.waiting = true;
       task.waitedTicks++;
+      if (this.patienceRunning) this.metrics.stationWaitTicks++;
       if (task.waitedTicks > secToTicks(15)) {
         p.waiting = false;
         p.tasks.shift();
@@ -1003,7 +1014,8 @@ export class DaySim {
 
   private startAction(kind: ActionKind, target: StationId): 'started' {
     const spec = this.content.stations[target];
-    this.player.action = { kind, target, startTick: this.tick, endTick: this.tick + Math.max(1, secToTicks(spec.startSec)) };
+    const sec = kind === 'DELIVER' ? spec.deliverSec ?? 0.5 : spec.startSec;
+    this.player.action = { kind, target, startTick: this.tick, endTick: this.tick + Math.max(1, secToTicks(sec)) };
     return 'started';
   }
 
@@ -1045,7 +1057,11 @@ export class DaySim {
         return this.startAction('START_STEAM', id);
       }
       case 'SERVE': {
-        if (!held) return fail('把濃縮或奶泡拿來這裡出餐', 'need_item');
+        if (!held) {
+          if (this.deliverableSlot() !== null) return this.startAction('DELIVER', id);
+          if (this.cups.some((c) => c?.ready)) return 'wait'; // 客人還在走過來
+          return fail('把濃縮或奶泡拿來這裡出餐', 'need_item');
+        }
         if (held.kind === 'ESPRESSO' || held.kind === 'MILK') {
           const part = held.kind === 'ESPRESSO' ? 'espresso' : 'milk';
           const t = this.findCupTarget(part);
@@ -1225,11 +1241,17 @@ export class DaySim {
       case 'CASHIER':
         this.processCashier();
         return;
+      case 'DELIVER': {
+        const slot = this.deliverableSlot();
+        if (slot !== null) this.deliverSlot(slot);
+        return;
+      }
       case 'TAKE_GOODS': {
         const r = this.pickRestockProduct();
         if (!r) return;
         const carry = this.content.stations.STORAGE.carryMax ?? 3;
-        const qty = Math.min(carry, this.storageAvailable(r));
+        const cap = this.content.stations[SHELF_OF[r]].capacity ?? 3;
+        const qty = Math.min(carry, this.storageAvailable(r), cap - this.shelf[r]);
         if (qty <= 0) return;
         const it = this.newItem('GOODS', 0, { product: r, qty });
         p.heldItemId = it.id;
@@ -1348,7 +1370,10 @@ export class DaySim {
 
   // ───────────── 交付 ─────────────
 
-  private tryDeliveries(): void {
+  /** 出餐台上做好、客人已在取餐處的杯子（耐心少的先）。 */
+  deliverableSlot(): number | null {
+    let best: number | null = null;
+    let bestPatience = Infinity;
     for (let slot = 0; slot < this.cups.length; slot++) {
       const cup = this.cups[slot];
       if (!cup || !cup.ready) continue;
@@ -1356,9 +1381,22 @@ export class DaySim {
       if (!order || order.status !== 'READY') continue;
       const c = this.customer(order.customerId);
       if (!c || c.state !== 'WAIT_PICKUP') continue;
-      this.deliver(order, cup, c);
-      this.cups[slot] = null;
+      if (c.patienceLeft < bestPatience) {
+        best = slot;
+        bestPatience = c.patienceLeft;
+      }
     }
+    return best;
+  }
+
+  private deliverSlot(slot: number): void {
+    const cup = this.cups[slot];
+    if (!cup) return;
+    const order = this.orders.find((o) => o.id === cup.orderId);
+    const c = order ? this.customer(order.customerId) : undefined;
+    if (!order || !c || order.status !== 'READY' || c.state !== 'WAIT_PICKUP') return;
+    this.deliver(order, cup, c);
+    this.cups[slot] = null;
   }
 
   quality(bonusStations: number, penalty: number): number {
@@ -1514,7 +1552,8 @@ export class DaySim {
           break;
         }
         case 'QUEUED':
-          if (running && !c.tutorial) {
+          // GDD 5.2：零售在進入結帳時開始耐心倒數；咖啡單在收銀確認後才開始。
+          if (running && !c.tutorial && c.holdingRetail) {
             c.patienceLeft--;
             if (c.patienceLeft <= 0) this.lose(c, 'queue_timeout', '等太久了');
           }
