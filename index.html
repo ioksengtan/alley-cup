@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#F5E8D6" />
+    <title>巷口一杯 P0 原型</title>
+    <meta name="claude:search" content="《巷口一杯》灰盒可玩原型：在台灣巷口的小咖啡站限時做美式和拿鐵、補貨架、收銀和洗杯，打烊後看結算、決定進貨量與拿鐵價格，連玩三天。類型是限時料理加輕度經營的休閒遊戲，畫面是簡單幾何方塊的俯視店面，支援手機點擊與鍵盤操作。" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="status" aria-label="營業狀態">
+        <div class="row">
+          <span id="st-day" class="pill">Day 1</span>
+          <span id="st-time" class="time" aria-live="off">3:00</span>
+          <span id="st-money" class="money">$0</span>
+          <span id="st-rep" class="rep">★3.0</span>
+          <button id="btn-pause" class="icon-btn" aria-label="暫停">暫停</button>
+        </div>
+        <div class="row small" id="st-stock"></div>
+      </header>
+      <section id="orders" aria-label="訂單"></section>
+      <main id="stage">
+        <div id="game"></div>
+        <div id="banner" hidden></div>
+        <div id="toasts" aria-live="polite"></div>
+      </main>
+      <footer id="actions" aria-label="操作">
+        <div class="hand">
+          <span class="label">手上</span>
+          <span id="held" class="held">空手</span>
+        </div>
+        <div class="tasks">
+          <span class="label">待辦</span>
+          <span id="tasklist" class="tasklist">—</span>
+          <button id="btn-cancel" class="ghost" aria-label="取消待辦">取消</button>
+        </div>
+        <div class="buttons">
+          <button id="btn-act" class="primary" aria-label="操作身邊的站點">操作</button>
+          <button id="btn-discard" class="danger-ghost" aria-label="丟棄手上的東西">丟棄</button>
+        </div>
+        <div class="keys">WASD / 方向鍵 移動 · 空白鍵或 E 操作 · Q 丟棄 · X 取消 · Esc 暫停</div>
+      </footer>
+      <div id="overlay" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

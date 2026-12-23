@@ -1,0 +1,575 @@
+import { GameClock, TICKS_PER_SEC } from '../core/game_clock';
+import { GameSession } from '../core/session';
+import type { Command, DaySim } from '../core/simulation';
+import type { Content } from '../domain/content';
+import { acceptanceProbability } from '../domain/customers';
+import { checkPlan, clampPrice, forecast, priceBounds, purchaseCost, STOCK_IDS, suggestPurchase } from '../domain/daily_plan';
+import { suggestNext } from '../domain/hints';
+import { qtyValidOn } from '../domain/inventory';
+import { reportStats } from '../domain/report';
+import type { DayPlan, DayReport, StationId, StockId } from '../domain/types';
+import { clearSave, exportSave, readSave } from '../persistence/game_save';
+import type { SaveStore } from '../persistence/save_store';
+import { createGame } from '../presentation/world_scene';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string | number) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const money = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('zh-TW')}`;
+const stars = (n: number) => '★'.repeat(Math.round(n)) + '☆'.repeat(5 - Math.round(n));
+const mmss = (sec: number) => {
+  const s = Math.ceil(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+const DIRS: Record<string, { x: number; y: number }> = {
+  ArrowUp: { x: 0, y: -1 },
+  KeyW: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+  KeyS: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 },
+  KeyA: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  KeyD: { x: 1, y: 0 },
+};
+
+const TASK_NAME: Record<StationId, string> = {
+  GRINDER: '磨豆',
+  ESPRESSO: '義式',
+  MILK: '奶泡',
+  WASH: '洗杯',
+  SERVE: '出餐',
+  CASHIER: '收銀',
+  STORAGE: '倉庫',
+  SHELF_A: '牛奶架',
+  SHELF_B: '餅乾架',
+  TABLE_1: '桌1',
+  TABLE_2: '桌2',
+};
+
+export class App {
+  private session: GameSession;
+  private clock = new GameClock();
+  private overlay = $('overlay');
+  private heldDir: string | null = null;
+  private lastHud = 0;
+  private reportShown = false;
+  private dev: boolean;
+  private notice: string | null;
+
+  constructor(
+    private readonly content: Content,
+    private readonly store: SaveStore,
+    opts: { seed: string; dev: boolean },
+  ) {
+    this.dev = opts.dev;
+    const res = GameSession.resume(content, store, opts.seed);
+    this.session = res.session;
+    this.notice = res.note;
+    createGame($('game'), {
+      content,
+      clock: this.clock,
+      getSim: () => (this.session.stage === 'SERVICE' ? this.session.sim : null),
+      highlight: () => this.highlight(),
+      onCommand: (cmd) => this.command(cmd),
+      afterFrame: () => this.afterFrame(),
+    });
+    this.bindControls();
+    if (this.session.stage === 'SERVICE') this.enterService(true);
+    else this.showTitle(res.resumed);
+  }
+
+  private get sim(): DaySim | null {
+    return this.session.stage === 'SERVICE' ? this.session.sim : null;
+  }
+
+  private command(cmd: Command): void {
+    const sim = this.sim;
+    if (!sim || this.clock.isPaused) return;
+    sim.enqueue(cmd);
+  }
+
+  private highlight(): StationId | null {
+    const sim = this.sim;
+    if (!sim || !sim.tutorial.active) return null;
+    return suggestNext(sim).station;
+  }
+
+  // ───────── 控制 ─────────
+
+  private bindControls(): void {
+    $('btn-pause').addEventListener('click', () => this.pause());
+    $('btn-act').addEventListener('click', () => this.command({ type: 'INTERACT_HERE' }));
+    $('btn-discard').addEventListener('click', () => this.command({ type: 'DISCARD' }));
+    $('btn-cancel').addEventListener('click', () => this.command({ type: 'CANCEL_TASKS' }));
+    window.addEventListener('keydown', (e) => {
+      if (!this.sim) return;
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        e.preventDefault();
+        if (this.clock.isPaused) this.resume();
+        else this.pause();
+        return;
+      }
+      if (this.clock.isPaused) return;
+      const dir = DIRS[e.code];
+      if (dir) {
+        e.preventDefault();
+        if (!e.repeat) this.command({ type: 'STEP', dir });
+        this.heldDir = e.code;
+        return;
+      }
+      if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'Enter') {
+        e.preventDefault();
+        if (!e.repeat) this.command({ type: 'INTERACT_HERE' });
+      } else if (e.code === 'KeyQ') this.command({ type: 'DISCARD' });
+      else if (e.code === 'KeyX') this.command({ type: 'CANCEL_TASKS' });
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === this.heldDir) this.heldDir = null;
+    });
+    // 切到背景或失焦就暫停
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.pause();
+    });
+    window.addEventListener('blur', () => this.pause());
+  }
+
+  private pause(): void {
+    const sim = this.sim;
+    if (!sim || sim.phase === 'DONE' || this.clock.isPaused) return;
+    this.clock.pause();
+    this.heldDir = null;
+    this.overlay.className = 'dim';
+    this.overlay.hidden = false;
+    this.overlay.innerHTML = `
+      <div class="sheet" role="dialog" aria-label="暫停">
+        <h2>暫停中</h2>
+        <p class="muted">時間、客人耐心和機台都停住了。</p>
+        <div class="cta">
+          <button class="primary" id="p-resume">繼續</button>
+          <button id="p-help">操作說明</button>
+          <button id="p-restart">重開今天</button>
+        </div>
+        <div id="p-extra"></div>
+      </div>`;
+    $('p-resume').onclick = () => this.resume();
+    $('p-help').onclick = () => ($('p-extra').innerHTML = helpHtml());
+    $('p-restart').onclick = () => {
+      $('p-extra').innerHTML = `<div class="card"><p>今天的營業會作廢，回到今天開店前的計畫頁（進貨會退回重選）。</p><div class="cta" style="margin-top:10px"><button id="p-restart-yes" class="primary">確定重開</button></div></div>`;
+      $('p-restart-yes').onclick = () => {
+        this.clock.resume();
+        this.session.replayLatest();
+        this.showPlan();
+      };
+    };
+  }
+
+  private resume(): void {
+    if (!this.sim) return;
+    this.overlay.hidden = true;
+    this.overlay.innerHTML = '';
+    this.clock.resume();
+  }
+
+  // ───────── 每幀 ─────────
+
+  private afterFrame(): void {
+    const sim = this.sim;
+    if (!sim) return;
+    // 方向鍵按住：走到下一格就再走一步
+    if (this.heldDir && !this.clock.isPaused) {
+      const p = sim.player;
+      const dir = DIRS[this.heldDir];
+      if (dir && !p.action && p.path.length === 0) sim.enqueue({ type: 'STEP', dir });
+    }
+    for (const f of sim.drainFeedback()) this.toast(f.text, f.kind);
+    if (sim.phase === 'DONE' && !this.reportShown) {
+      this.reportShown = true;
+      const report = this.session.commitDay();
+      this.showReport(report);
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastHud > 100) {
+      this.lastHud = now;
+      this.renderHud(sim);
+    }
+  }
+
+  private toast(text: string, kind: string): void {
+    const box = $('toasts');
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = text;
+    box.appendChild(el);
+    while (box.children.length > 3) box.firstElementChild?.remove();
+    setTimeout(() => el.remove(), 2400);
+  }
+
+  private renderHud(sim: DaySim): void {
+    $('st-day').textContent = `Day ${sim.day}`;
+    const t = $('st-time');
+    const phaseLabel: Record<string, string> = { TUTORIAL: '教學', OPENING: '準備', CLOSE: '收尾' };
+    t.textContent = phaseLabel[sim.phase] ? `${phaseLabel[sim.phase]} ${sim.phase === 'TUTORIAL' ? '' : mmss(sim.secondsLeft)}`.trim() : mmss(sim.secondsLeft);
+    t.classList.toggle('urgent', (sim.phase === 'SERVICE' && sim.secondsLeft <= 30) || sim.phase === 'CLOSE');
+    $('st-money').textContent = `收入 ${money(sim.liveRevenue)}`;
+    $('st-rep').textContent = `口碑 ★${sim.opening.reputation.toFixed(1)}`;
+
+    const stock: [string, number, number][] = [
+      ['豆', sim.stock('BEAN'), 3],
+      ['鮮奶', sim.stock('FRESH_MILK'), 2],
+      ['外帶杯', sim.stock('TAKEOUT_CUP'), 3],
+      ['乾淨杯', sim.cleanCups, 1],
+    ];
+    $('st-stock').innerHTML =
+      stock.map(([n, v, low]) => `<span class="stock${v <= low ? ' low' : ''}">${n} <b>${v}</b></span>`).join('') +
+      `<span>完成 <b>${sim.completedCount}</b></span>`;
+
+    // 訂單帶
+    const orders = sim.orders
+      .filter((o) => o.status === 'ACCEPTED' || o.status === 'READY')
+      .map((o) => ({ o, c: sim.customer(o.customerId) }))
+      .sort((a, b) => (a.c?.patienceLeft ?? 0) - (b.c?.patienceLeft ?? 0));
+    const cards = orders.map(({ o, c }) => {
+      const ratio = c && c.patienceMax ? c.patienceLeft / c.patienceMax : 1;
+      const cup = o.cupSlot !== null ? sim.cups[o.cupSlot] : null;
+      const need =
+        o.status === 'READY'
+          ? '好了，等取餐'
+          : o.product === 'DR01'
+            ? cup?.hasEspresso ? '加水中' : '需：濃縮'
+            : `需：${cup?.hasEspresso ? '' : '濃縮'}${!cup?.hasEspresso && !cup?.hasMilk ? '+' : ''}${cup?.hasMilk ? '' : '奶泡'}`;
+      const cls = o.status === 'READY' ? 'ready' : ratio <= 0.15 ? 'bad' : ratio <= 0.35 ? 'warn' : '';
+      const sec = c ? Math.ceil(c.patienceLeft / TICKS_PER_SEC) : 0;
+      const frozen = c?.tutorial || !sim.patienceRunning;
+      return `<div class="order ${cls}" role="listitem" aria-label="訂單 ${o.seq} ${this.content.recipes[o.product].name}">
+        <div class="top"><span>#${o.seq} ${esc(this.content.recipes[o.product].name)}</span><span>${frozen ? '—' : `${sec}s`}</span></div>
+        <div class="bar"><i style="width:${Math.round(ratio * 100)}%"></i></div>
+        <div class="sub"><span>${o.service === 'DINE_IN' ? '內用' : '外帶'}</span><span>${need}</span></div>
+      </div>`;
+    });
+    const queueN = sim.queue.length;
+    if (queueN > 0) {
+      const front = sim.customer(sim.queue[0]!);
+      const what = front ? this.content.recipes[front.product].name : '';
+      cards.push(`<div class="order queue" role="listitem"><div class="top"><span>排隊 ${queueN}</span></div><div class="sub"><span>下一位：${esc(what)}</span></div></div>`);
+    }
+    if (!cards.length) cards.push(`<div class="order empty">${sim.phase === 'OPENING' ? '準備開店…可以先去磨豆' : '目前沒有訂單'}</div>`);
+    $('orders').setAttribute('role', 'list');
+    $('orders').innerHTML = cards.join('');
+
+    // 手上與待辦
+    const held = sim.held;
+    const heldName = held
+      ? held.kind === 'GOODS'
+        ? `${held.product === 'RET01' ? '瓶裝牛奶' : '餅乾'} ×${held.qty}`
+        : { GROUNDS: '咖啡粉', ESPRESSO: '濃縮', MILK: '奶泡', DIRTY_CUP: '髒杯' }[held.kind]
+      : '空手';
+    $('held').textContent = heldName ?? '';
+    const p = sim.player;
+    const tasks = p.tasks.map((tk, i) => `${i + 1}.${TASK_NAME[tk.target]}`).join(' → ');
+    $('tasklist').textContent = p.action ? `進行中：${TASK_NAME[p.action.target]}${tasks ? ` · ${tasks}` : ''}` : tasks || '—';
+    ($('btn-discard') as HTMLButtonElement).disabled = !held;
+    ($('btn-cancel') as HTMLButtonElement).disabled = p.tasks.length === 0;
+
+    // 教學提示
+    const banner = $('banner');
+    if (sim.tutorial.active) {
+      const hint = suggestNext(sim);
+      const step = Math.min(sim.tutorial.step, 3);
+      const titles = ['', '第 1 杯：美式', '第 2 杯：拿鐵', '第 3 杯：內用 + 洗杯'];
+      banner.hidden = false;
+      banner.innerHTML = `<span class="step">教學 ${step}/3<br>${titles[step] ?? ''}</span><span class="txt">${esc(hint.text)}</span><button id="btn-skip">跳過教學</button>`;
+      $('btn-skip').onclick = () => this.command({ type: 'SKIP_TUTORIAL' });
+    } else if (sim.phase === 'OPENING') {
+      banner.hidden = false;
+      banner.innerHTML = `<span class="txt">${mmss(sim.secondsLeft)} 後開店。客人會在 180 秒內陸續上門，開店前可以先磨豆。</span>`;
+    } else if (sim.phase === 'CLOSE') {
+      banner.hidden = false;
+      banner.innerHTML = `<span class="txt">打烊收尾：不再進新客，${Math.ceil(sim.secondsLeft)} 秒內把手上的單做完。</span>`;
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  // ───────── 畫面 ─────────
+
+  private show(html: string): void {
+    this.overlay.className = '';
+    this.overlay.hidden = false;
+    this.overlay.innerHTML = html;
+    this.overlay.scrollTop = 0;
+  }
+
+  private showTitle(resumed: boolean): void {
+    const persistent = this.store.persistent;
+    const hasSave = resumed && readSave(this.store).ok;
+    const day = this.session.state.day;
+    this.show(`
+      <div class="sheet">
+        <h1>巷口一杯</h1>
+        <p>阿嬤的雜貨店改成了巷口咖啡站。營業 180 秒做美式、拿鐵，補貨架、收銀、洗杯；打烊後決定明天進多少貨、拿鐵賣多少錢。</p>
+        <p class="muted">P0 灰盒原型：圖形都是暫代方塊，重點是手感和三天的經營因果。</p>
+        ${this.notice ? `<div class="note">${esc(this.notice)}</div>` : ''}
+        ${persistent ? '' : '<div class="note">這個環境不能存檔：重新整理或關掉頁面會從頭開始。</div>'}
+        <div class="cta">
+          ${hasSave ? `<button class="primary" id="t-continue">繼續 Day ${day}</button>` : `<button class="primary" id="t-new">開始營業</button>`}
+          ${hasSave ? '<button id="t-new">重新開始新遊戲</button>' : ''}
+          <button id="t-help">操作說明</button>
+        </div>
+        <div id="t-extra"></div>
+      </div>`);
+    $('t-continue')?.addEventListener('click', () => this.afterTitle());
+    $('t-new').addEventListener('click', () => {
+      if (!hasSave) return this.newGame();
+      $('t-extra').innerHTML = `<div class="card"><p>目前的進度（Day ${day}）會被覆蓋。</p><div class="cta" style="margin-top:10px"><button id="t-new-yes" class="primary">確定開新遊戲</button></div></div>`;
+      $('t-new-yes').onclick = () => this.newGame();
+    });
+    $('t-help').addEventListener('click', () => ($('t-extra').innerHTML = helpHtml()));
+  }
+
+  private afterTitle(): void {
+    if (this.session.lastReport && this.session.lastReport.day === this.session.state.day - 1) this.showReport(this.session.lastReport);
+    else this.showPlan();
+  }
+
+  private newGame(): void {
+    clearSave(this.store);
+    const seed = `alley-${Date.now().toString(36)}`;
+    this.session = new GameSession(this.content, this.store, seed);
+    this.showPlan();
+  }
+
+  private showReport(r: DayReport): void {
+    const st = reportStats(r);
+    const m = r.metrics;
+    const up = r.reputationAfter - r.reputationBefore;
+    const repTxt = `${r.reputationBefore.toFixed(1)} → ${r.reputationAfter.toFixed(1)}`;
+    const expired = r.expired.map((e) => `${this.content.stock[e.stockId].name} ${e.qty}`).join('、');
+    const util = (['GRINDER', 'ESPRESSO', 'MILK', 'WASH'] as const)
+      .map((k) => `${{ GRINDER: '磨豆', ESPRESSO: '義式', MILK: '奶泡', WASH: '洗杯' }[k]} ${st.utilization[k] ?? 0}%`)
+      .join('・');
+    const lost = m.lost;
+    const done3 = r.day === 3;
+    this.show(`
+      <div class="sheet">
+        <h2>Day ${r.day} 結算</h2>
+        ${done3 ? '<div class="note">三天原型跑完了！可以繼續經營 Day 4，或重玩今天換個做法比較看看。</div>' : ''}
+        <div class="card big3">
+          <div><b>${money(r.revenue)}</b><span>營業額</span></div>
+          <div><b class="${r.profit >= 0 ? 'pos' : 'neg'}">${r.profit >= 0 ? '+' : ''}${money(r.profit)}</b><span>利潤</span></div>
+          <div><b>${money(r.cashEnd)}</b><span>現金</span></div>
+        </div>
+        <div class="card">
+          <h3>今日星等 <span class="stars">${r.scoreToday === null ? '—' : stars(r.scoreToday)}</span> ${r.scoreToday?.toFixed(1) ?? ''}</h3>
+          <p>累積口碑 ${repTxt} <span class="${up >= 0 ? 'pos' : 'neg'}">${up >= 0 ? '▲' : '▼'}</span>　完成 ${m.delivered} 杯咖啡、${m.retailSold} 件零售</p>
+          <p class="muted">口碑影響明天的來客數。</p>
+        </div>
+        <div class="card">
+          <h3>最需要改善</h3>
+          ${r.diagnosis.map((d) => `<div class="diag"><b>${esc(d.title)}</b><p class="muted">${esc(d.detail)}</p></div>`).join('')}
+        </div>
+        <div class="card">
+          <h3>客人怎麼說</h3>
+          ${r.reviews.map((rv) => `<div class="review"><span class="stars">${stars(rv.stars)}</span><span>「${esc(rv.text)}」</span><span class="muted">— ${esc(rv.segmentName)}</span></div>`).join('')}
+        </div>
+        <div class="card rows">
+          <h3>帳目</h3>
+          <div><span>品項收入</span><span>${money(r.itemRevenue)}</span></div>
+          <div><span>小費</span><span>${money(r.tips)}</span></div>
+          <div><span>原料成本（已售）</span><span>−${money(r.cogs)}</span></div>
+          <div><span>浪費（報廢、過期）</span><span>−${money(r.waste)}</span></div>
+          <div><span>固定費（水電）</span><span>−${money(r.fixed)}</span></div>
+          <div><b>利潤</b><b>${money(r.profit)}</b></div>
+          <p class="muted">進貨花的錢在採購時就從現金扣了，所以不會在利潤裡再扣一次。${expired ? `今天過期：${esc(expired)}。` : ''}</p>
+        </div>
+        <div class="card rows">
+          <h3>營業診斷</h3>
+          <div><span>來店候選客</span><span>${m.candidates}</span></div>
+          <div><span>嫌貴沒進來</span><span>${lost.price_rejected}</span></div>
+          <div><span>缺貨</span><span>${lost.out_of_stock + lost.shelf_empty}</span></div>
+          <div><span>等太久離開</span><span>${lost.queue_timeout + lost.order_timeout}</span></div>
+          <div><span>沒座位 / 隊伍滿</span><span>${lost.no_seat} / ${lost.queue_full}</span></div>
+          <div><span>接單完成率</span><span>${st.completion}%</span></div>
+          <div><span>成功客等待中位</span><span>${st.medianWaitSec} 秒</span></div>
+          <div><span>走路時間比例</span><span>${st.walkPct}%</span></div>
+          <p class="muted">工作站使用率：${util}</p>
+        </div>
+        <div class="cta">
+          <button class="primary" id="r-next">下一步：Day ${r.day + 1} 計畫</button>
+          <button id="r-replay">重玩 Day ${r.day}（同一批客人）</button>
+          ${this.dev ? '<button id="r-export">複製本日日誌（開發）</button>' : ''}
+        </div>
+        <div id="r-extra"></div>
+      </div>`);
+    $('r-next').onclick = () => {
+      this.session.goToPlan();
+      this.showPlan();
+    };
+    $('r-replay').onclick = () => {
+      this.session.replayLatest();
+      this.showPlan();
+    };
+    $('r-export')?.addEventListener('click', async () => {
+      const data = JSON.stringify({ report: r, save: exportSave(this.store) }, null, 1);
+      try {
+        await navigator.clipboard.writeText(data);
+        $('r-extra').textContent = '已複製';
+      } catch {
+        $('r-extra').innerHTML = `<textarea style="width:100%;height:160px">${esc(data)}</textarea>`;
+      }
+    });
+  }
+
+  private showPlan(): void {
+    const s = this.session;
+    const state = s.state;
+    const plan: DayPlan = structuredClone(s.draft);
+    plan.day = state.day;
+    const content = this.content;
+    const isFirst = state.day === 1 && state.lots.length === 0;
+    let autoRestock = true;
+    const suggested = () => suggestPurchase(content, state, plan.lattePrice);
+    const others: StockId[] = ['BOTTLED_MILK', 'COOKIE', 'TAKEOUT_CUP'];
+
+    const render = () => {
+      const f = forecast(content, state.reputation, plan.lattePrice);
+      const sug = suggested();
+      if (!isFirst && autoRestock) for (const id of others) plan.purchase[id] = sug[id];
+      if (!isFirst && !autoRestock) for (const id of others) plan.purchase[id] = 0;
+      const cost = purchaseCost(content, plan.purchase);
+      const check = checkPlan(content, state, plan);
+      const bounds = priceBounds(content, content.recipes.DR02.basePrice);
+      const studentA = acceptanceProbability(content, 2.2, plan.lattePrice, 65);
+      const officeA = acceptanceProbability(content, 1.2, plan.lattePrice, 65);
+      const priceHint =
+        plan.lattePrice > 65
+          ? `學生大約 ${Math.round(studentA * 100)}% 會買、上班族 ${Math.round(officeA * 100)}%。`
+          : plan.lattePrice < 65
+            ? '便宜吸引更多人，但每杯賺得少，也可能排更長的隊。'
+            : '基準價：多數客人可以接受。';
+      const row = (id: StockId) => {
+        const spec = content.stock[id];
+        const have = qtyValidOn(state.lots, id, state.day);
+        const expiringTomorrow = state.lots.filter((l) => l.stockId === id && l.expiryDay === state.day).reduce((a, l) => a + l.qty, 0);
+        return `<div class="stepper">
+          <div class="name"><b>${spec.name}</b><span>在庫 ${have}${expiringTomorrow ? `（${expiringTomorrow} 份今天收店後到期）` : ''}・建議 +${sug[id]}・每份 ${spec.unitCost} 元${spec.shelfLifeDays ? `・保存 ${spec.shelfLifeDays} 天` : ''}</span></div>
+          <button data-dec="${id}" aria-label="${spec.name}少一份">−</button>
+          <span class="val" aria-live="polite">+${plan.purchase[id]}</span>
+          <button data-inc="${id}" aria-label="${spec.name}多一份">＋</button>
+        </div>`;
+      };
+      const prev = s.lastReport && s.lastReport.day === state.day - 1 ? s.lastReport : null;
+      this.show(`
+        <div class="sheet">
+          <h2>Day ${state.day} 開店計畫</h2>
+          ${prev ? `<p class="muted">昨天：營業額 ${money(prev.revenue)}・利潤 ${money(prev.profit)}・${prev.diagnosis[0] ? esc(prev.diagnosis[0].title) : ''}</p>` : ''}
+          ${isFirst ? '<div class="note">第一次開店，已經照預設方案幫你備好貨。豆子和鮮奶可以自己改。</div>' : ''}
+          <div class="card">
+            <h3>明日預報</h3>
+            <p>預計 <b>${f.low}–${f.high}</b> 位客人點單（口碑 ★${state.reputation.toFixed(1)}）。實際會受價格和排隊影響。</p>
+          </div>
+          <div class="card">
+            <h3>進貨</h3>
+            ${row('BEAN')}
+            ${row('FRESH_MILK')}
+            ${
+              isFirst
+                ? `<p class="muted">另備：瓶裝牛奶 ${plan.purchase.BOTTLED_MILK}、餅乾 ${plan.purchase.COOKIE}、外帶杯 ${plan.purchase.TAKEOUT_CUP}。</p>`
+                : `<label class="check"><input type="checkbox" id="pl-auto" ${autoRestock ? 'checked' : ''}><span>零售與外帶杯照建議補貨：瓶裝牛奶 +${sug.BOTTLED_MILK}、餅乾 +${sug.COOKIE}、外帶杯 +${sug.TAKEOUT_CUP}（${money(others.reduce((a, id) => a + sug[id] * content.stock[id].unitCost, 0))}）</span></label>`
+            }
+          </div>
+          <div class="card">
+            <h3>拿鐵售價</h3>
+            <div class="stepper">
+              <div class="name"><b>拿鐵</b><span>${priceHint} 範圍 ${bounds.min}–${bounds.max}</span></div>
+              <button id="pl-pdec" aria-label="拿鐵降價 5 元" ${plan.lattePrice <= bounds.min ? 'disabled' : ''}>−</button>
+              <span class="val">${plan.lattePrice}</span>
+              <button id="pl-pinc" aria-label="拿鐵漲價 5 元" ${plan.lattePrice >= bounds.max ? 'disabled' : ''}>＋</button>
+            </div>
+            <p class="muted">美式固定 45 元、瓶裝牛奶 35、餅乾 25。</p>
+          </div>
+          <div class="card rows">
+            <div><span>現金</span><span>${money(state.cash)}</span></div>
+            <div><span>這次進貨</span><span>−${money(cost)}</span></div>
+            <div><span>今天固定費（收店時付）</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
+            <div><b>進貨後現金</b><b>${money(state.cash - cost)}</b></div>
+          </div>
+          ${check.ok ? '' : `<p class="err">${esc(check.reason)}</p>`}
+          ${s.canRescue ? `<label class="check"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：送 4 份豆和 4 個外帶杯，只來 4 位客人，固定費 30（不計目標）。</span></label>` : ''}
+          <div class="cta">
+            <button class="primary" id="pl-go" ${check.ok ? '' : 'disabled'}>確認計畫並開店</button>
+            ${s.lastPlayed && s.lastPlayed.day === state.day - 1 ? `<button id="pl-replay">改成重玩 Day ${state.day - 1}</button>` : ''}
+          </div>
+        </div>`);
+      this.overlay.querySelectorAll<HTMLButtonElement>('[data-inc]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const id = b.dataset.inc as StockId;
+          plan.purchase[id] = (plan.purchase[id] ?? 0) + 1;
+          render();
+        }),
+      );
+      this.overlay.querySelectorAll<HTMLButtonElement>('[data-dec]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const id = b.dataset.dec as StockId;
+          plan.purchase[id] = Math.max(0, (plan.purchase[id] ?? 0) - 1);
+          render();
+        }),
+      );
+      $('pl-pdec').onclick = () => {
+        plan.lattePrice = clampPrice(content, 65, plan.lattePrice - 5);
+        render();
+      };
+      $('pl-pinc').onclick = () => {
+        plan.lattePrice = clampPrice(content, 65, plan.lattePrice + 5);
+        render();
+      };
+      const auto = document.getElementById('pl-auto') as HTMLInputElement | null;
+      if (auto) auto.onchange = () => {
+        autoRestock = auto.checked;
+        render();
+      };
+      const resc = document.getElementById('pl-rescue') as HTMLInputElement | null;
+      if (resc) resc.onchange = () => {
+        plan.rescue = resc.checked;
+        if (plan.rescue) for (const id of STOCK_IDS) plan.purchase[id] = 0;
+        render();
+      };
+      document.getElementById('pl-replay')?.addEventListener('click', () => {
+        s.replayLatest();
+        this.showPlan();
+      });
+      $('pl-go').onclick = () => {
+        const res = s.confirmPlan(plan);
+        if (!res.ok) return render();
+        this.enterService(false);
+      };
+    };
+    render();
+  }
+
+  private enterService(resumedMidDay: boolean): void {
+    this.overlay.hidden = true;
+    this.overlay.innerHTML = '';
+    this.reportShown = false;
+    this.clock.resume();
+    $('toasts').innerHTML = '';
+    if (resumedMidDay && this.notice) this.toast(this.notice, 'warn');
+    if (this.session.saveError) this.toast('目前尚未保存：瀏覽器拒絕寫入存檔', 'bad');
+    if (this.dev) this.clock.speed = Number(new URLSearchParams(location.search).get('speed') ?? '1') || 1;
+  }
+}
+
+function helpHtml(): string {
+  return `<div class="card"><h3>怎麼玩</h3><ul class="help">
+    <li><b>點站點</b>：店長自己走過去操作；可以連點排入最多 3 件待辦。</li>
+    <li><b>美式</b>：磨豆 → 拿咖啡粉放進義式機 → 拿濃縮到出餐台。</li>
+    <li><b>拿鐵</b>：同上，另外打奶泡，也拿到出餐台合成。</li>
+    <li>機器啟動後會自己跑，可以先去做別的事。好了要盡快拿，放太久會扣品質或報廢。</li>
+    <li><b>收銀</b>：點收銀台或排隊的客人來接單、結帳。</li>
+    <li><b>零售</b>：貨架空了就點倉庫拿貨，再點貨架補上。</li>
+    <li><b>內用</b>：客人喝完會留下髒杯，收去洗杯台，座位才會空出來。</li>
+    <li>拿錯東西可以按「丟棄」（會算浪費）。</li>
+    <li>電腦：<span class="kbd">WASD</span>/<span class="kbd">方向鍵</span> 移動、<span class="kbd">空白</span>/<span class="kbd">E</span> 操作身邊的站點、<span class="kbd">Q</span> 丟棄、<span class="kbd">X</span> 取消待辦、<span class="kbd">Esc</span> 暫停。滑鼠點擊也可以。</li>
+  </ul></div>`;
+}

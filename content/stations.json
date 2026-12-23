@@ -1,0 +1,13 @@
+[
+  { "id": "GRINDER", "kind": "GRINDER", "name": "磨豆", "startSec": 0.5, "durationSec": 2, "goodWindowSec": 3, "degradePenalty": 10, "wasteAfterSec": null },
+  { "id": "ESPRESSO", "kind": "ESPRESSO", "name": "義式機", "startSec": 0.5, "durationSec": 5, "goodWindowSec": 4, "degradePenalty": 15, "wasteAfterSec": 10 },
+  { "id": "MILK", "kind": "MILK", "name": "奶泡", "startSec": 0.5, "durationSec": 3, "goodWindowSec": 3, "degradePenalty": 10, "wasteAfterSec": 8 },
+  { "id": "WASH", "kind": "WASH", "name": "洗杯", "startSec": 0.5, "durationSec": 2 },
+  { "id": "SERVE", "kind": "SERVE", "name": "出餐", "startSec": 1, "capacity": 3 },
+  { "id": "CASHIER", "kind": "CASHIER", "name": "收銀", "startSec": 1 },
+  { "id": "STORAGE", "kind": "STORAGE", "name": "倉庫", "startSec": 0.5, "carryMax": 3 },
+  { "id": "SHELF_A", "kind": "SHELF", "name": "牛奶架", "product": "RET01", "startSec": 1.5, "capacity": 3 },
+  { "id": "SHELF_B", "kind": "SHELF", "name": "餅乾架", "product": "RET02", "startSec": 1.5, "capacity": 3 },
+  { "id": "TABLE_1", "kind": "TABLE", "name": "桌 1", "startSec": 0.3 },
+  { "id": "TABLE_2", "kind": "TABLE", "name": "桌 2", "startSec": 0.3 }
+]

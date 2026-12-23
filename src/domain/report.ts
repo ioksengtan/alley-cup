@@ -1,0 +1,108 @@
+import { TICKS_PER_SEC } from '../core/game_clock';
+import type { Content } from './content';
+import type { DaySummary } from './ledger';
+import type { DayMetrics, DayReport, Money, ReviewCard, StockId } from './types';
+
+export interface ReportInput {
+  day: number;
+  seed: string;
+  rescue: boolean;
+  lattePrice: Money;
+  cashStart: Money;
+  cashEnd: Money;
+  summary: DaySummary;
+  inventoryValue: Money;
+  reputationBefore: number;
+  scoreToday: number | null;
+  reputationAfter: number;
+  metrics: DayMetrics;
+  expired: { stockId: StockId; qty: number; cost: Money }[];
+}
+
+const median = (xs: number[]): number => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+
+export function buildReport(content: Content, r: ReportInput): DayReport {
+  const m = r.metrics;
+  const reviews: ReviewCard[] = [];
+  const diagnosis: { title: string; detail: string }[] = [];
+  const milkOut = m.stockoutByProduct.DR02 ?? 0;
+  const beanOut = (m.stockoutByProduct.DR01 ?? 0);
+  const retailOut = (m.stockoutByProduct.RET01 ?? 0) + (m.stockoutByProduct.RET02 ?? 0) + m.lost.shelf_empty;
+  const latteRejected = m.priceRejectByProduct.DR02 ?? 0;
+  const timeouts = m.lost.order_timeout + m.lost.queue_timeout;
+  const avgQ = m.qualityCount ? m.qualitySum / m.qualityCount : 0;
+  const walkRatio = m.effectiveTicks ? m.walkTicks / m.effectiveTicks : 0;
+
+  // 診斷：依損失大小排序，最多三條，每條都指向一個明天能改的決定。
+  const issues: { weight: number; title: string; detail: string }[] = [];
+  if (milkOut > 0) issues.push({ weight: milkOut * 65, title: `拿鐵缺料 ${milkOut} 次`, detail: '鮮奶不夠。明天可以多進一些鮮奶（只放 2 天，別一次買太多）。' });
+  if (beanOut > 0) issues.push({ weight: beanOut * 45, title: `咖啡缺料 ${beanOut} 次`, detail: '咖啡豆或杯子不夠，明天多進一些豆子。' });
+  if (latteRejected > 0) issues.push({ weight: latteRejected * r.lattePrice * 0.8, title: `${latteRejected} 位客人嫌拿鐵貴`, detail: `今天拿鐵 ${r.lattePrice} 元。降價會多接一些單，但每杯賺得少。` });
+  if (timeouts > 0) issues.push({ weight: timeouts * 55, title: `${timeouts} 位客人等太久走了`, detail: '試著先接單、同時開磨豆和奶泡，讓機器自己跑時去做別的事。' });
+  if (retailOut > 0) issues.push({ weight: retailOut * 30, title: `貨架空了 ${retailOut} 次`, detail: '點倉庫拿貨，再點對應的貨架補上。' });
+  if (m.lost.no_seat > 0) issues.push({ weight: m.lost.no_seat * 40, title: `${m.lost.no_seat} 位想內用的客人沒位子`, detail: '客人離開後要把桌上的髒杯收去洗，座位才會空出來。' });
+  if (m.lost.queue_full > 0) issues.push({ weight: m.lost.queue_full * 50, title: `隊伍滿了 ${m.lost.queue_full} 次`, detail: '收銀台前最多排 6 位，先接單能讓隊伍動起來。' });
+  if (r.summary.waste > 0) issues.push({ weight: r.summary.waste, title: `浪費 ${r.summary.waste} 元`, detail: '放太久的濃縮、奶泡會報廢；過期的鮮奶也算在這裡。' });
+  issues.sort((a, b) => b.weight - a.weight);
+  for (const i of issues.slice(0, 3)) diagnosis.push({ title: i.title, detail: i.detail });
+  if (diagnosis.length === 0) diagnosis.push({ title: '今天很順！', detail: '沒有明顯問題。明天可以試試調高拿鐵價格，看客人買不買單。' });
+
+  // 評論卡（兩到三張）
+  if (milkOut > 0) reviews.push({ segmentName: '上班族', stars: 2, text: '想喝拿鐵卻賣完了，只好改喝別的。' });
+  if (timeouts > 0) reviews.push({ segmentName: '學生', stars: 2, text: '等了好久都沒拿到，下次早點來好了。' });
+  if (latteRejected >= 2) reviews.push({ segmentName: '學生', stars: 3, text: '拿鐵有點貴，零用錢不夠啦。' });
+  if (retailOut > 0) reviews.push({ segmentName: '阿伯', stars: 3, text: '架上空空的，我要的東西沒有。' });
+  if (avgQ >= 85) reviews.push({ segmentName: '阿伯', stars: 5, text: '咖啡香，時間抓得剛剛好。' });
+  if (m.delivered + m.retailSold >= 8 && timeouts === 0) reviews.push({ segmentName: '上班族', stars: 5, text: '出餐很快，趕得上打卡！' });
+  if (reviews.length < 2) reviews.push({ segmentName: '街坊', stars: 4, text: '巷口多了一間咖啡站，真不錯。' });
+  if (reviews.length < 2) reviews.push({ segmentName: '阿伯', stars: 4, text: '阿嬤的店又開了，有人情味。' });
+
+  return {
+    day: r.day,
+    seed: r.seed,
+    rescue: r.rescue,
+    lattePrice: r.lattePrice,
+    cashStart: r.cashStart,
+    itemRevenue: r.summary.itemRevenue,
+    tips: r.summary.tips,
+    revenue: r.summary.revenue,
+    cogs: r.summary.cogs,
+    waste: r.summary.waste,
+    fixed: r.summary.fixed,
+    profit: r.summary.profit,
+    cashEnd: r.cashEnd,
+    inventoryValue: r.inventoryValue,
+    reputationBefore: r.reputationBefore,
+    scoreToday: r.scoreToday,
+    reputationAfter: r.reputationAfter,
+    metrics: structuredClone(m),
+    reviews: reviews.slice(0, 3),
+    diagnosis,
+    expired: r.expired,
+  };
+}
+
+export function reportStats(rep: DayReport): {
+  walkPct: number;
+  medianWaitSec: number;
+  medianFailWaitSec: number;
+  completion: number;
+  utilization: Record<string, number>;
+} {
+  const m = rep.metrics;
+  const eff = Math.max(1, m.effectiveTicks);
+  const util: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m.stationBusyTicks)) util[k] = Math.round(((v ?? 0) / eff) * 100);
+  return {
+    walkPct: Math.round((m.walkTicks / eff) * 100),
+    medianWaitSec: Math.round(median(m.successWaitTicks) / TICKS_PER_SEC),
+    medianFailWaitSec: Math.round(median(m.failWaitTicks) / TICKS_PER_SEC),
+    completion: m.accepted ? Math.round((m.delivered / m.accepted) * 100) : 0,
+    utilization: util,
+  };
+}
