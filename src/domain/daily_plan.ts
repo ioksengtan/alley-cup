@@ -105,7 +105,7 @@ export function checkPlan(content: Content, state: GameState, plan: DayPlan): Pl
     }
   }
   if (plan.rescue && !needsRescue(content, state)) {
-    return { ok: false, reason: '現金還付得出固定費，不需要保底開店' };
+    return { ok: false, reason: '現金付得出固定費和基本備貨，不需要保底開店' };
   }
   const cost = purchaseCost(content, plan.purchase);
   const cashAfter = state.cash - cost;
@@ -146,7 +146,20 @@ export function applyPlan(
   return { ok: true, state: next, cost: check.cost };
 }
 
-/** 現金連固定費都付不出時，允許「保底開店」。 */
+/**
+ * 最低開店備貨：保底方案送的量（4 份豆、4 個外帶杯）扣掉倉庫裡明天還能用的，
+ * 不夠的部分照進價要花多少錢（GDD 6.5「現金不足固定費或最低開店備貨」）。
+ */
+export function minStockCost(content: Content, state: GameState): Money {
+  const r = content.economy.rescue;
+  const need: [StockId, number][] = [
+    ['BEAN', r.freeBeans],
+    ['TAKEOUT_CUP', r.freeCups],
+  ];
+  return need.reduce((sum, [id, qty]) => sum + Math.max(0, qty - qtyValidOn(state.lots, id, state.day)) * content.stock[id].unitCost, 0);
+}
+
+/** 現金付不出固定費，或付完固定費就買不起最低開店備貨時，允許「保底開店」。 */
 export function needsRescue(content: Content, state: GameState): boolean {
-  return state.cash < content.economy.fixedCostPerDay;
+  return state.cash < content.economy.fixedCostPerDay + minStockCost(content, state);
 }

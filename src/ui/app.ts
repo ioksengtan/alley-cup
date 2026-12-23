@@ -630,7 +630,7 @@ export class App {
             <div><b>進貨後現金</b><b>${money(state.cash - cost)}</b></div>
           </div>
           ${check.ok ? '' : `<p class="err wide">${esc(check.reason)}</p>`}
-          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：現金不夠付固定費 ${money(content.economy.fixedCostPerDay)}，所以可以改成縮減營業。送 4 份豆和 4 個外帶杯，只來 4 位客人，固定費 30 收店時從收入付，不夠的免收（不計目標）。</span></label>` : ''}
+          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：${state.cash < content.economy.fixedCostPerDay ? `現金不夠付固定費 ${money(content.economy.fixedCostPerDay)}` : '付完固定費就買不起 4 份豆和 4 個外帶杯'}，所以可以改成縮減營業。送 4 份豆和 4 個外帶杯，只來 4 位點外帶美式的客人，固定費 30 收店時從收入付，不夠的免收（不計目標）。</span></label>` : ''}
           <div class="cta wide">
             <button class="primary" id="pl-go" ${check.ok ? '' : 'disabled'}>確認計畫並開店</button>
             ${s.lastPlayed && s.lastPlayed.day === state.day - 1 ? `<button id="pl-replay">改成重玩 Day ${state.day - 1}</button>` : ''}
