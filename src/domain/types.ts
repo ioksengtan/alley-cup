@@ -21,7 +21,8 @@ export type StationId =
   | 'SHELF_A'
   | 'SHELF_B'
   | 'TABLE_1'
-  | 'TABLE_2';
+  | 'TABLE_2'
+  | 'HOLD';
 export type StationKind =
   | 'GRINDER'
   | 'ESPRESSO'
@@ -31,7 +32,26 @@ export type StationKind =
   | 'CASHIER'
   | 'STORAGE'
   | 'SHELF'
-  | 'TABLE';
+  | 'TABLE'
+  | 'HOLD';
+
+/** 可以放上置物檯的東西：咖啡粉、濃縮（加水就是美式）、奶泡、合成好的拿鐵。 */
+export type HoldKind = 'GROUNDS' | 'ESPRESSO' | 'MILK' | 'LATTE';
+export interface HoldSpec {
+  goodSec: number;
+  penalty: number;
+  wasteSec: number | null;
+}
+
+/** 店員一次只做一種工作（GDD 9.2）。 */
+export type ClerkJob = 'CASHIER' | 'CLEAN' | 'RESTOCK' | 'GRIND' | 'STEAM';
+export interface ClerkSpec {
+  id: ClerkJob;
+  name: string;
+  wage: Money;
+  speed: number;
+  desc: string;
+}
 
 export interface RecipeSpec {
   id: ProductId;
@@ -68,6 +88,7 @@ export interface StationSpec {
   carryMax?: number;
   deliverSec?: number;
   product?: RetailId;
+  hold?: Record<HoldKind, HoldSpec>;
 }
 
 export interface SegmentSpec {
@@ -93,7 +114,7 @@ export interface InventoryLot {
   expiryDay: number | null;
 }
 
-export type LedgerCategory = 'SALE' | 'TIP' | 'PURCHASE' | 'COGS' | 'WASTE' | 'FIXED' | 'RESCUE';
+export type LedgerCategory = 'SALE' | 'TIP' | 'PURCHASE' | 'COGS' | 'WASTE' | 'FIXED' | 'WAGE' | 'RESCUE';
 
 export interface LedgerEntry {
   id: ID;
@@ -112,6 +133,8 @@ export interface DayPlan {
   lattePrice: Money; // 拿鐵售價
   purchase: Record<StockId, number>;
   rescue: boolean;
+  /** 今天請的店員；沒請就不填（舊存檔也沒有這欄）。 */
+  clerk?: ClerkJob;
 }
 
 export type LossReason =
@@ -148,6 +171,10 @@ export interface DayMetrics {
   qualitySum: number;
   qualityCount: number;
   satisfaction: number[];
+  /** 以下三項 0.5.0 才有，舊存檔的結算沒有。 */
+  clerkTasks?: number;
+  holdPut?: number;
+  holdWasted?: number;
 }
 
 export interface DayReport {
@@ -162,6 +189,9 @@ export interface DayReport {
   cogs: Money;
   waste: Money;
   fixed: Money;
+  /** 店員日薪與工作；0.5.0 才有。 */
+  wage?: Money;
+  clerk?: ClerkJob;
   profit: Money;
   cashEnd: Money;
   inventoryValue: Money;

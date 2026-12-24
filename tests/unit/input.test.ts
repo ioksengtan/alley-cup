@@ -7,6 +7,7 @@ import stations from '../../content/stations.json';
 import customers from '../../content/customers.json';
 import economy from '../../content/economy.json';
 import map from '../../content/map_initial.json';
+import staff from '../../content/staff.json';
 import { cand, content, openingState, runUntil } from '../helpers/fixtures';
 
 function sim1(cands = [cand('A')]) {
@@ -108,6 +109,7 @@ describe('資料檔驗證', () => {
     customers: structuredClone(customers) as unknown,
     economy: structuredClone(economy) as unknown,
     map: structuredClone(map) as unknown,
+    staff: structuredClone(staff) as unknown,
   });
   it('正常資料可以載入', () => {
     expect(() => loadContent(raw())).not.toThrow();

@@ -64,7 +64,16 @@ export function defaultPlan(content: Content, state: GameState): DayPlan {
     return { day: 1, lattePrice: state.lattePrice, purchase, rescue: false };
   }
   const price = state.lastPlan?.lattePrice ?? state.lattePrice;
-  return { day: state.day, lattePrice: price, purchase: suggestPurchase(content, state, price), rescue: false };
+  const purchase = suggestPurchase(content, state, price);
+  // 沿用昨天請的店員，但現金要付得起
+  const clerk = state.lastPlan?.clerk;
+  const keep = clerk && state.cash - purchaseCost(content, purchase) >= content.economy.fixedCostPerDay + content.staff[clerk].wage;
+  return { day: state.day, lattePrice: price, purchase, rescue: false, ...(keep ? { clerk } : {}) };
+}
+
+/** 今天要付的店員日薪；保底開店不能請人。 */
+export function wageOf(content: Content, plan: DayPlan): Money {
+  return plan.clerk && !plan.rescue ? content.staff[plan.clerk].wage : 0;
 }
 
 export function purchaseCost(content: Content, purchase: Record<StockId, number>): Money {
@@ -115,6 +124,10 @@ export function checkPlan(content: Content, state: GameState, plan: DayPlan): Pl
     return { ok: true, cost, cashAfter };
   }
   const fixed = content.economy.fixedCostPerDay;
+  const wage = wageOf(content, plan);
+  if (cashAfter >= fixed && cashAfter < fixed + wage) {
+    return { ok: false, reason: `現金不夠：採購後要留 ${fixed} 元固定費加 ${wage} 元店員日薪` };
+  }
   if (cashAfter < fixed) {
     return { ok: false, reason: `現金不夠：採購後要留 ${fixed} 元付今天的固定費` };
   }

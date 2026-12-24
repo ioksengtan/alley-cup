@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#F5E8D6" />
-    <title>巷口一杯 P0 原型</title>
-    <meta name="claude:search" content="《巷口一杯》灰盒可玩原型：在台灣巷口的小咖啡站限時做美式和拿鐵、補貨架、收銀和洗杯，打烊後看結算、決定進貨量與拿鐵價格，連玩三天。類型是限時料理加輕度經營的休閒遊戲，畫面是簡單幾何方塊的俯視店面，支援手機點擊與鍵盤操作。" />
+    <title>巷口一杯 0.5.0 試玩：置物檯與店員</title>
+    <meta name="claude:search" content="《巷口一杯》灰盒可玩原型：在台灣巷口的小咖啡站限時做美式和拿鐵、補貨架、收銀和洗杯，可以先把咖啡粉、濃縮、奶泡做好放在置物檯，也能請一位店員分擔一種工作；店面分內場和外場，人和人不能互相穿過。打烊後看結算、決定進貨量與拿鐵價格，連玩三天。類型是限時料理加輕度經營的休閒遊戲，畫面是簡單幾何方塊的俯視店面，支援手機點擊與鍵盤操作。" />
   </head>
   <body>
     <div id="app">
@@ -26,6 +26,7 @@
         <div id="toasts" aria-live="polite"></div>
       </main>
       <footer id="actions" aria-label="操作">
+        <div class="helpers" id="helpers" aria-label="置物檯與店員"></div>
         <div class="hand">
           <span class="label">手上</span>
           <span id="held" class="held">空手</span>

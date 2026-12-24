@@ -9,5 +9,14 @@
   { "id": "SHELF_A", "kind": "SHELF", "name": "牛奶架", "product": "RET01", "startSec": 1.5, "capacity": 3 },
   { "id": "SHELF_B", "kind": "SHELF", "name": "餅乾架", "product": "RET02", "startSec": 1.5, "capacity": 3 },
   { "id": "TABLE_1", "kind": "TABLE", "name": "桌 1", "startSec": 0.3 },
-  { "id": "TABLE_2", "kind": "TABLE", "name": "桌 2", "startSec": 0.3 }
+  { "id": "TABLE_2", "kind": "TABLE", "name": "桌 2", "startSec": 0.3 },
+  {
+    "id": "HOLD", "kind": "HOLD", "name": "置物檯", "startSec": 0.3, "capacity": 3,
+    "hold": {
+      "GROUNDS": { "goodSec": 20, "penalty": 10, "wasteSec": null },
+      "ESPRESSO": { "goodSec": 20, "penalty": 15, "wasteSec": 45 },
+      "MILK": { "goodSec": 15, "penalty": 10, "wasteSec": 35 },
+      "LATTE": { "goodSec": 20, "penalty": 15, "wasteSec": 45 }
+    }
+  }
 ]

@@ -1,7 +1,7 @@
 import { TICKS_PER_SEC } from '../core/game_clock';
 import type { Content } from './content';
 import type { DaySummary } from './ledger';
-import type { DayMetrics, DayReport, Money, ReviewCard, StockId } from './types';
+import type { ClerkJob, DayMetrics, DayReport, Money, ReviewCard, StockId } from './types';
 
 export interface ReportInput {
   day: number;
@@ -17,6 +17,7 @@ export interface ReportInput {
   reputationAfter: number;
   metrics: DayMetrics;
   expired: { stockId: StockId; qty: number; cost: Money }[];
+  clerk?: ClerkJob;
 }
 
 const median = (xs: number[]): number => {
@@ -47,7 +48,7 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
   if (retailOut > 0) issues.push({ weight: retailOut * 30, title: `貨架空了 ${retailOut} 次`, detail: '點倉庫拿貨，再點對應的貨架補上。' });
   if (m.lost.no_seat > 0) issues.push({ weight: m.lost.no_seat * 40, title: `${m.lost.no_seat} 位想內用的客人沒位子`, detail: '客人離開後要把桌上的髒杯收去洗，座位才會空出來。' });
   if (m.lost.queue_full > 0) issues.push({ weight: m.lost.queue_full * 50, title: `隊伍滿了 ${m.lost.queue_full} 次`, detail: '收銀台前最多排 6 位，先接單能讓隊伍動起來。' });
-  if (r.summary.waste > 0) issues.push({ weight: r.summary.waste, title: `浪費 ${r.summary.waste} 元`, detail: '放太久的濃縮、奶泡會報廢；過期的鮮奶也算在這裡。' });
+  if (r.summary.waste > 0) issues.push({ weight: r.summary.waste, title: `浪費 ${r.summary.waste} 元`, detail: '放太久的濃縮、奶泡，收店時置物檯沒用完的，還有過期的鮮奶都算在這裡。' });
   issues.sort((a, b) => b.weight - a.weight);
   for (const i of issues.slice(0, 3)) diagnosis.push({ title: i.title, detail: i.detail });
   if (diagnosis.length === 0) diagnosis.push({ title: '今天很順！', detail: '沒有明顯問題。明天可以試試調高拿鐵價格，看客人買不買單。' });
@@ -74,6 +75,8 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
     cogs: r.summary.cogs,
     waste: r.summary.waste,
     fixed: r.summary.fixed,
+    wage: r.summary.wage,
+    ...(r.clerk ? { clerk: r.clerk } : {}),
     profit: r.summary.profit,
     cashEnd: r.cashEnd,
     inventoryValue: r.inventoryValue,

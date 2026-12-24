@@ -117,3 +117,44 @@ describe('介面流程（jsdom，Phaser 以假物件代替）', () => {
     expect(document.getElementById('banner')!.textContent).toMatch(/咖啡粉|磨豆/);
   });
 });
+
+describe('置物檯與店員的介面', () => {
+  beforeEach(() => {
+    document.body.innerHTML = body;
+    hooks = null;
+    let t = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (t += 200));
+  });
+  const job = (id: string) => document.querySelector<HTMLButtonElement>(`[data-job="${id}"]`)!;
+
+  it('計畫頁選店員、看得到日薪；營業中能點置物檯那格、能讓我接手；結算列出日薪', () => {
+    new App(content, new MemoryStore(), { seed: 'ui-clerk', dev: false });
+    click('t-new');
+    job('GRIND').click();
+    expect(job('GRIND').getAttribute('aria-pressed')).toBe('true');
+    expect(document.getElementById('overlay')!.textContent).toContain('店員日薪（磨豆');
+    job('CASHIER').click();
+    click('pl-go');
+    const sim = hooks!.getSim()!;
+    expect(sim.clerk!.job).toBe('CASHIER');
+    sim.enqueue({ type: 'SKIP_TUTORIAL' });
+    for (const target of ['GRINDER', 'GRINDER'] as const) sim.enqueue({ type: 'INTERACT', target });
+    for (let i = 0; i < 160; i++) sim.step();
+    hooks!.afterFrame(0);
+    const slots = () => [...document.querySelectorAll<HTMLButtonElement>('#helpers [data-slot]')];
+    expect(slots()).toHaveLength(3);
+    expect(slots()[1]!.textContent).toBe('放這格');
+    slots()[1]!.click();
+    for (let i = 0; i < 100; i++) sim.step();
+    hooks!.afterFrame(0);
+    expect(sim.holdItem(1)?.kind).toBe('GROUNDS');
+    expect(slots()[1]!.textContent).toContain('咖啡粉');
+    click('btn-clerk');
+    sim.step();
+    hooks!.afterFrame(0);
+    expect(sim.clerk!.paused).toBe(true);
+    expect(document.getElementById('btn-clerk')!.textContent).toContain('回來收銀');
+    playDay();
+    expect(document.getElementById('overlay')!.textContent).toContain('店員日薪（收銀）');
+  }, 20000);
+});

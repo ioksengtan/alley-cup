@@ -1,13 +1,13 @@
 import { GameClock, TICKS_PER_SEC } from '../core/game_clock';
 import { GameSession } from '../core/session';
-import { DaySim as DaySimClass, type Command, type DaySim } from '../core/simulation';
+import { DaySim as DaySimClass, HOLD_NAME, type Command, type DaySim } from '../core/simulation';
 import type { Content } from '../domain/content';
 import { acceptanceProbability } from '../domain/customers';
-import { applyRestockChoice, checkPlan, clampPrice, forecast, priceBounds, purchaseCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase } from '../domain/daily_plan';
+import { applyRestockChoice, checkPlan, clampPrice, forecast, priceBounds, purchaseCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase, wageOf } from '../domain/daily_plan';
 import { suggestNext } from '../domain/hints';
 import { qtyValidOn } from '../domain/inventory';
 import { reportStats } from '../domain/report';
-import type { DayPlan, DayReport, StationId, StockId } from '../domain/types';
+import type { ClerkJob, DayPlan, DayReport, HoldKind, StationId, StockId } from '../domain/types';
 import { clearSave, exportSave, readSave } from '../persistence/game_save';
 import type { SaveStore } from '../persistence/save_store';
 import { DEFAULT_VIEW, type ViewMode } from '../presentation/projection';
@@ -53,7 +53,9 @@ const TASK_NAME: Record<StationId, string> = {
   SHELF_B: '餅乾架',
   TABLE_1: '桌1',
   TABLE_2: '桌2',
+  HOLD: '置物檯',
 };
+const JOBS: ClerkJob[] = ['CASHIER', 'CLEAN', 'RESTOCK', 'GRIND', 'STEAM'];
 
 export class App {
   private session: GameSession;
@@ -68,6 +70,7 @@ export class App {
   private sfx = new Sfx();
   private eventCursor = 0;
   private lastPace = '';
+  private helpersKey = '';
 
   constructor(
     private readonly content: Content,
@@ -383,7 +386,7 @@ export class App {
     const heldName = held
       ? held.kind === 'GOODS'
         ? `${held.product === 'RET01' ? '瓶裝牛奶' : '餅乾'} ×${held.qty}`
-        : { GROUNDS: '咖啡粉', ESPRESSO: '濃縮', MILK: '奶泡', DIRTY_CUP: '髒杯' }[held.kind]
+        : { ...HOLD_NAME, DIRTY_CUP: '髒杯' }[held.kind]
       : '空手';
     $('held').textContent = heldName ?? '';
     const p = sim.player;
@@ -391,6 +394,8 @@ export class App {
     $('tasklist').textContent = p.action ? `進行中：${TASK_NAME[p.action.target]}${tasks ? ` · ${tasks}` : ''}` : tasks || '—';
     ($('btn-discard') as HTMLButtonElement).disabled = !held;
     ($('btn-cancel') as HTMLButtonElement).disabled = p.tasks.length === 0;
+
+    this.renderHelpers(sim);
 
     // 教學提示
     const banner = $('banner');
@@ -409,12 +414,61 @@ export class App {
       if (sim.stock('FRESH_MILK') < Math.ceil(f.consumption.FRESH_MILK)) warns.push('鮮奶可能不夠');
       if (sim.stock('BEAN') < Math.ceil(f.consumption.BEAN)) warns.push('咖啡豆可能不夠');
       if (sim.stock('TAKEOUT_CUP') < Math.ceil(f.consumption.TAKEOUT_CUP)) warns.push('外帶杯可能不夠');
-      banner.innerHTML = `<span class="txt">${mmss(sim.secondsLeft)} 後開店，預計 ${f.low}–${f.high} 位客人點單。${warns.length ? `注意：${warns.join('、')}。` : '開店前可以先磨豆。'}</span>`;
+      banner.innerHTML = `<span class="txt">${mmss(sim.secondsLeft)} 後開店，預計 ${f.low}–${f.high} 位客人點單。${warns.length ? `注意：${warns.join('、')}。` : '開店前可以先磨豆，放到置物檯。'}</span>`;
     } else if (sim.phase === 'CLOSE') {
       banner.hidden = false;
       banner.innerHTML = `<span class="txt">打烊收尾：不再進新客，${Math.ceil(sim.secondsLeft)} 秒內把手上的單做完。</span>`;
     } else {
       banner.hidden = true;
+    }
+  }
+
+  /** 置物檯三格與店員按鈕。內容變了才重畫，免得點到一半按鈕被換掉。 */
+  private renderHelpers(sim: DaySim): void {
+    const spec = this.content.stations.HOLD.hold!;
+    const held = sim.held;
+    const slots = sim.hold.map((_, i) => {
+      const it = sim.holdItem(i);
+      if (!it) return { cls: 'empty', html: held && held.kind in HOLD_NAME ? '放這格' : '置物檯<br>空', label: `置物檯第 ${i + 1} 格，空的` };
+      const h = spec[it.kind as HoldKind];
+      const sec = (it.heldTicks ?? 0) / TICKS_PER_SEC;
+      const mix = (held?.kind === 'MILK' && it.kind === 'ESPRESSO') || (held?.kind === 'ESPRESSO' && it.kind === 'MILK');
+      const note = mix
+        ? '合成拿鐵'
+        : it.stale
+          ? h.wasteSec === null ? `品質 −${h.penalty}` : `快壞 ${Math.max(0, Math.ceil(h.wasteSec - sec))} 秒`
+          : `新鮮 ${Math.max(0, Math.ceil(h.goodSec - sec))} 秒`;
+      const name = HOLD_NAME[it.kind as HoldKind];
+      return { cls: it.stale ? 'stale' : 'fresh', html: `<b>${name}</b><small>${note}</small>`, label: `置物檯第 ${i + 1} 格，${name}，${note}` };
+    });
+    const c = sim.clerk;
+    const clerk = c ? { paused: c.paused, html: c.paused ? `叫店員<br>回來${c.spec.name}` : `店員${c.spec.name}中<br>讓我接手` } : null;
+    const key = JSON.stringify([slots, clerk]);
+    if (key === this.helpersKey) return;
+    this.helpersKey = key;
+    const box = $('helpers');
+    const want = slots.length + (clerk ? 1 : 0);
+    if (box.children.length !== want) {
+      box.innerHTML = slots.map((_, i) => `<button data-slot="${i}"></button>`).join('') + (clerk ? '<button id="btn-clerk"></button>' : '');
+      box.querySelectorAll<HTMLButtonElement>('[data-slot]').forEach((b) =>
+        b.addEventListener('click', () => this.command({ type: 'INTERACT', target: 'HOLD', slot: Number(b.dataset.slot) })),
+      );
+      document.getElementById('btn-clerk')?.addEventListener('click', () => {
+        const now = this.sim?.clerk;
+        if (now) this.command({ type: 'CLERK_PAUSE', paused: !now.paused });
+      });
+    }
+    slots.forEach((s, i) => {
+      const b = box.children[i] as HTMLButtonElement;
+      b.className = `slot ${s.cls}`;
+      b.setAttribute('aria-label', s.label);
+      if (b.innerHTML !== s.html) b.innerHTML = s.html;
+    });
+    if (clerk) {
+      const b = $('btn-clerk');
+      b.className = 'clerk';
+      b.setAttribute('aria-pressed', String(clerk.paused));
+      b.innerHTML = clerk.html;
     }
   }
 
@@ -511,6 +565,7 @@ export class App {
           <div><span>原料成本（已售）</span><span>−${money(r.cogs)}</span></div>
           <div><span>浪費（報廢、過期）</span><span>−${money(r.waste)}</span></div>
           <div><span>固定費（水電）</span><span>−${money(r.fixed)}</span></div>
+          ${r.clerk ? `<div><span>店員日薪（${this.content.staff[r.clerk].name}）</span><span>−${money(r.wage ?? 0)}</span></div>` : ''}
           <div><b>利潤</b><b>${money(r.profit)}</b></div>
           <p class="muted">進貨花的錢在採購時就從現金扣了，所以不會在利潤裡再扣一次。${expired ? `今天過期：${esc(expired)}。` : ''}</p>
         </div>
@@ -526,6 +581,8 @@ export class App {
           <div><span>走路時間比例</span><span>${st.walkPct}%</span></div>
           <div><span>在站前等機器</span><span>${st.stationWaitSec} 秒</span></div>
           <div><span>浪費率</span><span>${st.wastePct}%</span></div>
+          <div><span>放上置物檯 / 放到報廢</span><span>${m.holdPut ?? 0} / ${m.holdWasted ?? 0}</span></div>
+          ${r.clerk ? `<div><span>店員完成的工作</span><span>${this.content.staff[r.clerk].name} ${m.clerkTasks ?? 0} 次</span></div>` : ''}
           <p class="muted">工作站使用率：${util}</p>
         </div>
         <div class="cta wide">
@@ -623,10 +680,19 @@ export class App {
             </div>
             <p class="muted">美式固定 45 元、瓶裝牛奶 35、餅乾 25。</p>
           </div>
+          <div class="card">
+            <h3>今天的店員</h3>
+            <div class="jobs" role="group" aria-label="店員做什麼">
+              <button data-job="" aria-pressed="${!plan.clerk}" ${plan.rescue ? 'disabled' : ''}>不請<small>$0</small></button>
+              ${JOBS.map((j) => `<button data-job="${j}" aria-pressed="${plan.clerk === j}" ${plan.rescue ? 'disabled' : ''}>${content.staff[j].name}<small>$${content.staff[j].wage}</small></button>`).join('')}
+            </div>
+            <p class="muted">${plan.rescue ? '保底開店不能請店員。' : plan.clerk ? `${content.staff[plan.clerk].desc}整天只做這件事，日薪收店時付。` : '請一位店員，整天只做一種工作。雇人不一定賺更多，看你能不能趁空多做幾杯。'}</p>
+          </div>
           <div class="card rows">
             <div><span>現金</span><span>${money(state.cash)}</span></div>
             <div><span>這次進貨</span><span>−${money(cost)}</span></div>
             <div><span>${plan.rescue ? '今天固定費（收店時從收入付，付不出的免收）' : '今天固定費（收店時付）'}</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
+            ${plan.clerk ? `<div><span>店員日薪（${content.staff[plan.clerk].name}，收店時付）</span><span>−${money(wageOf(content, plan))}</span></div>` : ''}
             <div><b>進貨後現金</b><b>${money(state.cash - cost)}</b></div>
           </div>
           ${check.ok ? '' : `<p class="err wide">${esc(check.reason)}</p>`}
@@ -658,6 +724,13 @@ export class App {
         plan.lattePrice = clampPrice(content, 65, plan.lattePrice + 5);
         render();
       };
+      this.overlay.querySelectorAll<HTMLButtonElement>('[data-job]').forEach((b) =>
+        b.addEventListener('click', () => {
+          if (b.dataset.job) plan.clerk = b.dataset.job as ClerkJob;
+          else delete plan.clerk;
+          render();
+        }),
+      );
       const auto = document.getElementById('pl-auto') as HTMLInputElement | null;
       if (auto) auto.onchange = () => {
         autoRestock = auto.checked;
@@ -666,6 +739,7 @@ export class App {
       const resc = document.getElementById('pl-rescue') as HTMLInputElement | null;
       if (resc) resc.onchange = () => {
         plan.rescue = resc.checked;
+        if (plan.rescue) delete plan.clerk;
         if (plan.rescue) for (const id of STOCK_IDS) plan.purchase[id] = 0;
         else {
           const sug = suggested();
@@ -693,6 +767,8 @@ export class App {
     this.reportShown = false;
     this.eventCursor = 0;
     this.lastPace = '';
+    this.helpersKey = '';
+    $('helpers').innerHTML = '';
     this.clock.resume();
     $('toasts').innerHTML = '';
     if (resumedMidDay && this.notice) this.toast(this.notice, 'warn');
@@ -707,6 +783,10 @@ function helpHtml(): string {
     <li><b>美式</b>：磨豆 → 拿咖啡粉放進義式機 → 拿濃縮到出餐台。</li>
     <li><b>拿鐵</b>：同上，另外打奶泡，也拿到出餐台合成。</li>
     <li>機器啟動後會自己跑，可以先去做別的事。好了要盡快拿，放太久會扣品質或報廢。</li>
+    <li><b>置物檯</b>：可以先放做好的咖啡粉、濃縮、奶泡，最多 3 樣。拿著奶泡點濃縮那格（或反過來）會合成一杯拿鐵。放太久會扣品質，濃縮 45 秒、奶泡 35 秒報廢，收店沒用完也算浪費。</li>
+    <li><b>店員</b>：開店前在計畫頁選一種工作，付日薪。營業中可以按「讓我接手」請他先停手。</li>
+    <li><b>內場與外場</b>：檯面隔開，客人只在外場。店長和店員從左邊的出入口進出，去補貨、收桌子。</li>
+    <li>人和人不能互相穿過，前面有人會等一下或繞路。</li>
     <li><b>收銀</b>：點收銀台或排隊的客人來接單、結帳。</li>
     <li><b>零售</b>：貨架空了就點倉庫拿貨，再點貨架補上。</li>
     <li><b>內用</b>：客人喝完會留下髒杯，收去洗杯台，座位才會空出來。</li>
