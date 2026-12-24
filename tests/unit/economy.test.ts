@@ -3,50 +3,68 @@ import { applyPlan, defaultPlan, purchaseCost } from '../../src/domain/daily_pla
 import { consumeFEFO, expireLots, inventoryValue, makeLot, stockQty } from '../../src/domain/inventory';
 import { Ledger, summarize } from '../../src/domain/ledger';
 import { newGameState } from '../../src/core/session';
+import type { InventoryLot, StockId } from '../../src/domain/types';
 import { content, playDayWithBot } from '../helpers/fixtures';
 
+/** 照 GDD 6.3 的情境走一遍：美式 5、拿鐵 5（其中 4 杯外帶）、瓶奶 2、餅乾 1，沒有報廢。 */
+function workedExample(lots: InventoryLot[], cash: number, price: { a: number; l: number; m: number; c: number }, tips: number, fixed: number) {
+  const ledger = new Ledger(1);
+  let cogs = 0;
+  const use = (id: StockId, n: number) => {
+    const r = consumeFEFO(lots, id, n);
+    expect(r.ok).toBe(true);
+    cogs += r.cost;
+  };
+  use('BEAN', 10);
+  use('FRESH_MILK', 5);
+  use('TAKEOUT_CUP', 4);
+  use('BOTTLED_MILK', 2);
+  use('COOKIE', 1);
+  for (let i = 0; i < 5; i++) ledger.record(`a${i}`, 'SALE', price.a);
+  for (let i = 0; i < 5; i++) ledger.record(`l${i}`, 'SALE', price.l);
+  ledger.record('m1', 'SALE', price.m);
+  ledger.record('m2', 'SALE', price.m);
+  ledger.record('c1', 'SALE', price.c);
+  ledger.record('tips', 'TIP', tips);
+  ledger.record('cogs', 'COGS', cogs);
+  ledger.record('fixed', 'FIXED', fixed);
+  // 重複事件不會重複入帳
+  expect(ledger.record('a0', 'SALE', price.a)).toBe(false);
+  const sum = summarize(ledger);
+  return { revenue: sum.revenue, cogs: sum.cogs, profit: sum.profit, cash: cash + ledger.cashDelta(), inventory: inventoryValue(lots) };
+}
+
 describe('P0-03 經濟對帳（6.3 Day 1 算例）', () => {
-  it('營業額 675、COGS 208、利潤 367、現金 1571、庫存 296', () => {
+  it('公式：用 GDD 原本的數字算，仍是 675／208／367／1571／296', () => {
+    const lots = [
+      makeLot('b', 'BEAN', 20, 9, 1, 30),
+      makeLot('f', 'FRESH_MILK', 10, 12, 1, 2),
+      makeLot('m', 'BOTTLED_MILK', 6, 18, 1, 3),
+      makeLot('c', 'COOKIE', 6, 10, 1, 10),
+      makeLot('t', 'TAKEOUT_CUP', 12, 3, 1, null),
+    ];
+    expect(inventoryValue(lots)).toBe(504);
+    expect(workedExample(lots, 996, { a: 45, l: 65, m: 35, c: 25 }, 30, 100)).toEqual({ revenue: 675, cogs: 208, profit: 367, cash: 1571, inventory: 296 });
+  });
+
+  it('台灣物價版：同樣的銷量，營業額 804、COGS 304、利潤 420、現金 1968、庫存 452', () => {
     const s0 = newGameState(content, 'econ');
     const plan = defaultPlan(content, s0);
-    expect(purchaseCost(content, plan.purchase)).toBe(504);
+    expect(purchaseCost(content, plan.purchase)).toBe(756);
     const applied = applyPlan(content, s0, plan);
     if (!applied.ok) throw new Error(applied.reason);
     const st = applied.state;
-    expect(st.cash).toBe(996);
-    expect(inventoryValue(st.lots)).toBe(504);
-
-    const ledger = new Ledger(1);
-    let cogs = 0;
-    const use = (id: Parameters<typeof consumeFEFO>[1], n: number) => {
-      const r = consumeFEFO(st.lots, id, n);
-      expect(r.ok).toBe(true);
-      cogs += r.cost;
-    };
-    // 美式 5、拿鐵 5（其中 4 杯外帶）、瓶奶 2、餅乾 1
-    use('BEAN', 10);
-    use('FRESH_MILK', 5);
-    use('TAKEOUT_CUP', 4);
-    use('BOTTLED_MILK', 2);
-    use('COOKIE', 1);
-    for (let i = 0; i < 5; i++) ledger.record(`a${i}`, 'SALE', 45);
-    for (let i = 0; i < 5; i++) ledger.record(`l${i}`, 'SALE', 65);
-    ledger.record('m1', 'SALE', 35);
-    ledger.record('m2', 'SALE', 35);
-    ledger.record('c1', 'SALE', 25);
-    ledger.record('tips', 'TIP', 30);
-    ledger.record('cogs', 'COGS', cogs);
-    ledger.record('fixed', 'FIXED', 100);
-    // 重複事件不會重複入帳
-    expect(ledger.record('a0', 'SALE', 45)).toBe(false);
-
-    const sum = summarize(ledger);
-    expect(sum.revenue).toBe(675);
-    expect(sum.cogs).toBe(208);
-    expect(sum.profit).toBe(367);
-    expect(st.cash + ledger.cashDelta()).toBe(1571);
-    expect(inventoryValue(st.lots)).toBe(296);
-    expect(1571 + 296 - 1500).toBe(367);
+    expect(st.cash).toBe(1244);
+    const p = content.recipes;
+    const res = workedExample(
+      st.lots,
+      st.cash,
+      { a: p.DR01.basePrice, l: p.DR02.basePrice, m: p.RET01.basePrice, c: p.RET02.basePrice },
+      0, // 台灣沒有給小費的習慣
+      content.economy.fixedCostPerDay,
+    );
+    expect(res).toEqual({ revenue: 804, cogs: 304, profit: 420, cash: 1968, inventory: 452 });
+    expect(res.cash + res.inventory - content.economy.startingCash).toBe(res.profit);
   });
 
   it('當晚補貨 150：次日現金 1421，不改 Day 1 利潤；Day 1 鮮奶 Day 2 收店後報廢', () => {

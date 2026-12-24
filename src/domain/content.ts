@@ -18,7 +18,7 @@ import type {
   StockSpec,
 } from './types';
 
-export const CONTENT_VERSION = 'zones-2026-12-24';
+export const CONTENT_VERSION = 'tw-prices-2026-12-24';
 
 /** 區域：內場、內外場出入口、補貨區只有店長和店員能走；外場大家都能走；檯面不能走。 */
 export type Zone = 'WALL' | 'INNER' | 'GATE' | 'APRON' | 'FRONT' | 'COUNTER';
@@ -68,6 +68,10 @@ export interface Content {
     pacing: PacingPhase[];
   };
   economy: {
+    /** 物價版本：存檔的版本不同就換算。 */
+    priceBasis: string;
+    /** 一個營業日代表實際幾分鐘；固定費和店員薪水都照這段時間攤。 */
+    dayMinutes: number;
     startingCash: number;
     startingReputation: number;
     fixedCostPerDay: number;
@@ -79,6 +83,7 @@ export interface Content {
     baseQuality: number;
     goodTimingBonus: number;
     maxBonusStations: number;
+    /** 小費率。台灣沒有給小費的習慣，目前是 0；公式保留（GDD 6.2）。 */
     tipRate: number;
     ambience: number;
     priceMinFactor: number;
@@ -154,9 +159,9 @@ export function loadContent(raw = {
   }
   const staff = {} as Record<ClerkJob, ClerkSpec>;
   for (const s of raw.staff as ClerkSpec[]) {
-    if (!isNonNegInt(s.wage)) fail('staff.json', `${s.id}.wage`, '需為非負整數');
+    if (!isNonNegInt(s.hourlyWage)) fail('staff.json', `${s.id}.hourlyWage`, '需為非負整數');
     if (!(s.speed > 0)) fail('staff.json', `${s.id}.speed`, '需大於 0');
-    staff[s.id] = s;
+    staff[s.id] = { ...s, wage: Math.ceil((s.hourlyWage * (raw.economy as Content['economy']).dayMinutes) / 60) };
   }
 
   const c = raw.customers as Content['customers'] & { segments: SegmentSpec[] };

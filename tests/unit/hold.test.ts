@@ -37,7 +37,7 @@ describe('置物檯', () => {
     expect(sim.stock('BEAN')).toBe(19); // 沒有多扣一份豆
     sim.runUntilDone();
     // 帳平：期初庫存 − 已售成本 − 浪費 = 期末庫存
-    expect(sim.report!.cogs).toBe(12);
+    expect(sim.report!.cogs).toBe(12 + 5);
     expect(sim.report!.waste).toBe(0);
   });
 
@@ -48,14 +48,14 @@ describe('置物檯', () => {
     makeMilk(sim);
     go(sim, ['HOLD', 0]);
     expect(sim.holdItem(0)?.kind).toBe('LATTE');
-    expect(sim.holdItem(0)?.cost).toBe(9 + 12);
+    expect(sim.holdItem(0)?.cost).toBe(12 + 18);
     runUntil(sim, (s) => s.cashierState() === 'ok', 2000);
     go(sim, 'CASHIER', 'HOLD', 'SERVE');
     runUntil(sim, (s) => s.deliverableSlot() !== null, 600);
     go(sim, 'SERVE');
     sim.runUntilDone();
     expect(sim.report!.metrics.drinksSold).toEqual({ DR01: 0, DR02: 1 });
-    expect(sim.report!.cogs).toBe(9 + 12 + 3);
+    expect(sim.report!.cogs).toBe(12 + 18 + 5);
   });
 
   it('只點置物檯、不指定格子：奶泡放在空格，不會自己跟濃縮合成', () => {
@@ -83,7 +83,7 @@ describe('置物檯', () => {
     expect(it0.penalty).toBe(base + 15);
     runUntil(sim, (s) => s.hold[0] === null, 1000);
     expect(it0.heldTicks).toBe(secToTicks(45));
-    expect(sim.ledger.sum('WASTE')).toBe(9);
+    expect(sim.ledger.sum('WASTE')).toBe(12);
     expect(sim.metrics.holdWasted).toBe(1);
   });
 
@@ -109,7 +109,7 @@ describe('置物檯', () => {
     go(sim, 'GRINDER', 'GRINDER', 'HOLD');
     sim.runUntilDone();
     const r = sim.report!;
-    expect(r.waste).toBe(9);
+    expect(r.waste).toBe(12);
     expect(before - r.cogs - r.waste).toBe(r.inventoryValue);
     expect(r.cashEnd).toBe(r.cashStart + r.revenue - r.fixed);
   });

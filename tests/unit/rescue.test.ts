@@ -4,8 +4,8 @@ import { applyRestockChoice, checkPlan, fixedCostDue, RESTOCK_IDS, STOCK_IDS, su
 import { content, newSession } from '../helpers/fixtures';
 
 describe('防破產：保底營業（GDD 6.5）', () => {
-  it('現金低於 30 元也能保底開店，收店後現金不會變負的', () => {
-    for (const cash of [0, 12, 29, 30, 99]) {
+  it('現金低於保底固定費也能保底開店，收店後現金不會變負的', () => {
+    for (const cash of [0, 12, 24, 25, 79]) {
       const s = newSession('rescue-' + cash);
       s.state.cash = cash;
       s.state.day = 2;
@@ -44,9 +44,9 @@ describe('保底開店的計畫與固定費', () => {
     for (const id of RESTOCK_IDS) expect(plan.purchase[id]).toBe(sug[id]);
   });
 
-  it('固定費：一般營業全額；保底營業最多 30，收店時現金不夠就只收到 0', () => {
-    expect(fixedCostDue(content, false, 10)).toBe(100);
-    expect(fixedCostDue(content, true, 500)).toBe(30);
+  it('固定費：一般營業全額；保底營業最多 25，收店時現金不夠就只收到 0', () => {
+    expect(fixedCostDue(content, false, 10)).toBe(80);
+    expect(fixedCostDue(content, true, 500)).toBe(25);
     expect(fixedCostDue(content, true, 12)).toBe(12);
     expect(fixedCostDue(content, true, 0)).toBe(0);
   });
@@ -57,12 +57,12 @@ describe('保底開店的計畫與固定費', () => {
     const plan = structuredClone(s.draft);
     plan.rescue = true;
     expect(checkPlan(content, s.state, plan).ok).toBe(false);
-    s.state.cash = 20;
+    s.state.cash = 30;
     for (const id of STOCK_IDS) plan.purchase[id] = 0;
-    plan.purchase.BEAN = 3; // 27 元
+    plan.purchase.BEAN = 3; // 36 元
     const r = checkPlan(content, s.state, plan);
     expect(r.ok).toBe(false);
-    plan.purchase.BEAN = 2; // 18 元
+    plan.purchase.BEAN = 2; // 24 元
     expect(checkPlan(content, s.state, plan).ok).toBe(true);
   });
 });

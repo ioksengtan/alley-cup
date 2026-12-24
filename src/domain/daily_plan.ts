@@ -126,7 +126,7 @@ export function checkPlan(content: Content, state: GameState, plan: DayPlan): Pl
   const fixed = content.economy.fixedCostPerDay;
   const wage = wageOf(content, plan);
   if (cashAfter >= fixed && cashAfter < fixed + wage) {
-    return { ok: false, reason: `現金不夠：採購後要留 ${fixed} 元固定費加 ${wage} 元店員日薪` };
+    return { ok: false, reason: `現金不夠：採購後要留 ${fixed} 元固定費加 ${wage} 元店員薪水` };
   }
   if (cashAfter < fixed) {
     return { ok: false, reason: `現金不夠：採購後要留 ${fixed} 元付今天的固定費` };

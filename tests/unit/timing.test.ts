@@ -53,7 +53,7 @@ describe('P0-06 耐心與機台', () => {
     const ready = sim.tick;
     runUntil(sim, (s) => s.stations.ESPRESSO.phase === 'WASTE', 1000);
     expect(sim.tick - ready).toBe(secToTicks(10));
-    expect(sim.ledger.sum('WASTE')).toBe(9);
+    expect(sim.ledger.sum('WASTE')).toBe(12);
     runUntil(sim, (s) => s.stations.ESPRESSO.phase === 'EMPTY', 200);
     expect(sim.stations.ESPRESSO.phase).toBe('EMPTY');
   });

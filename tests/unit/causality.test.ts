@@ -40,13 +40,13 @@ describe('P0-04 缺貨因果', () => {
 });
 
 describe('P0-05 定價因果', () => {
-  it('20 個 seed：拿鐵 95 元的接受人數平均比 65 元至少低 20%；價拒與缺貨分開記', () => {
+  it('20 個 seed：拿鐵 120 元的接受人數平均比 80 元至少低 20%；價拒與缺貨分開記', () => {
     let acceptLow = 0;
     let acceptHigh = 0;
     for (let i = 0; i < 20; i++) {
       const seed = `price-${i}`;
-      const low = playDayWithBot(seed, (p) => (p.lattePrice = 65));
-      const high = playDayWithBot(seed, (p) => (p.lattePrice = 95));
+      const low = playDayWithBot(seed, (p) => (p.lattePrice = 80));
+      const high = playDayWithBot(seed, (p) => (p.lattePrice = 120));
       // 同一串候選客
       expect(high.candidates.map((c) => [c.id, c.arriveTick, c.product])).toEqual(
         low.candidates.map((c) => [c.id, c.arriveTick, c.product]),

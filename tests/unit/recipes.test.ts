@@ -26,9 +26,9 @@ describe('P0-02 配方一致性', () => {
     expect(start.milk - sim.stock('FRESH_MILK')).toBe(1);
     expect(start.cup - sim.stock('TAKEOUT_CUP')).toBe(2);
     expect(start.bm - sim.stock('BOTTLED_MILK')).toBe(1);
-    expect(r.itemRevenue).toBe(45 + 65 + 35);
-    // 成本：美式 9+3、拿鐵 9+12+3、瓶奶 18
-    expect(r.cogs).toBe(12 + 24 + 18);
+    expect(r.itemRevenue).toBe(60 + 80 + 37);
+    // 成本：美式 12+5、拿鐵 12+18+5、瓶奶 28
+    expect(r.cogs).toBe(17 + 35 + 28);
   });
 
   it('內用用乾淨杯：交付後變髒杯，收去洗後回到杯架', () => {

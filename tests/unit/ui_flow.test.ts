@@ -132,7 +132,7 @@ describe('置物檯與店員的介面', () => {
     click('t-new');
     job('GRIND').click();
     expect(job('GRIND').getAttribute('aria-pressed')).toBe('true');
-    expect(document.getElementById('overlay')!.textContent).toContain('店員日薪（磨豆');
+    expect(document.getElementById('overlay')!.textContent).toContain('店員薪水（磨豆');
     job('CASHIER').click();
     click('pl-go');
     const sim = hooks!.getSim()!;
@@ -155,6 +155,6 @@ describe('置物檯與店員的介面', () => {
     expect(sim.clerk!.paused).toBe(true);
     expect(document.getElementById('btn-clerk')!.textContent).toContain('回來收銀');
     playDay();
-    expect(document.getElementById('overlay')!.textContent).toContain('店員日薪（收銀）');
+    expect(document.getElementById('overlay')!.textContent).toContain('店員薪水（收銀）');
   }, 20000);
 });

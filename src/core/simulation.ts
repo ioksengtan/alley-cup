@@ -1810,7 +1810,9 @@ export class DaySim {
     this.metrics.satisfaction.push(s);
     this.emit('order_delivered', { orderId: order.id, quality: q, tip, waitTicks: c.waitTicks, cost: cup.cost });
     const name = this.content.recipes[order.product].name;
-    this.say(`+${order.price}${tip > 0 ? `（小費 ${tip}）` : ''} ${name}${q < 60 ? '・品質不佳' : ''}`, 'good');
+    // 沒有小費後，出餐快、品質好改用一句話回饋（分數反映在口碑）
+    const praise = q < 60 ? '・品質不佳' : q >= 85 && remaining >= 0.5 ? '・客人很滿意' : '';
+    this.say(`+${order.price}${tip > 0 ? `（小費 ${tip}）` : ''} ${name}${praise}`, 'good');
     c.happy = q >= 60;
     if (order.service === 'DINE_IN' && c.seat) {
       this.seatTaken[c.seat] = c.id;

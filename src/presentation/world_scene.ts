@@ -757,7 +757,7 @@ export class WorldScene extends Phaser.Scene {
     const label = spec.kind === 'SHELF' ? (spec.product === 'RET01' ? '牛奶架' : '餅乾架') : spec.kind === 'TABLE' ? '桌' : spec.name;
     // 斜俯視設備排得近，名稱用兩個字才不會疊到隔壁
     const short: Partial<Record<StationId, string>> = { SHELF_A: '牛奶', SHELF_B: '餅乾', ESPRESSO: '義式' };
-    if (P.mode === 'iso') this.text(foot.x, gm.labelY, short[id] ?? label, 22, CREAM);
+    if (P.mode === 'iso') this.text(foot.x + (id === 'SERVE' ? 16 : 0), gm.labelY, short[id] ?? label, 22, CREAM); // 出餐往右讓開取餐客人的單號
     else this.text(foot.x, gm.labelY, label, 32, CREAM);
     if (sim) this.drawStationState(sim, id, foot.x, gm.stateY, gm.floatY, pulse);
   }
@@ -803,7 +803,8 @@ export class WorldScene extends Phaser.Scene {
           this.badge(x, fy, '報廢', C.bad);
         } else {
           const stock = id === 'MILK' ? sim.stock('FRESH_MILK') : id === 'GRINDER' ? sim.stock('BEAN') : null;
-          if (stock !== null) this.text(x, y, id === 'MILK' ? `奶${stock}` : `豆${stock}`, iso ? 20 : 26, stock <= 2 ? '#ffd2c8' : CREAM, false);
+          // 斜俯視往左一點，不碰到隔壁設備的名稱
+          if (stock !== null) this.text(iso ? x - 16 : x, y, id === 'MILK' ? `奶${stock}` : `豆${stock}`, iso ? 20 : 26, stock <= 2 ? '#ffd2c8' : CREAM, false);
         }
         return;
       }
@@ -873,7 +874,7 @@ export class WorldScene extends Phaser.Scene {
         return;
       }
       case 'WASH': {
-        this.text(x, y - (iso ? 0 : 8), `乾淨${sim.cleanCups}`, iso ? 18 : 24, CREAM, false);
+        this.text(x, y - (iso ? 0 : 8), `${iso ? '杯' : '乾淨'}${sim.cleanCups}`, iso ? 20 : 24, CREAM, false);
         if (sim.sink > 0) {
           const frac = 1 - (sim.sinkReadyTick - sim.tick) / secToTicks(content.stations.WASH.durationSec ?? 2);
           const ry = iso ? fy : y + 24 * k;
@@ -884,7 +885,7 @@ export class WorldScene extends Phaser.Scene {
       }
       case 'CASHIER':
         // 斜俯視時放在店外右下角的空白處，不蓋住人和標籤
-        if (sim.queue.length > 0) this.badge(iso ? x + 66 : x, iso ? y + 92 : fy, `排 ${sim.queue.length}`, C.ink);
+        if (sim.queue.length > 0) this.badge(iso ? x + 62 : x, iso ? y + 108 : fy, `排 ${sim.queue.length}`, C.ink);
         return;
     }
   }
@@ -920,6 +921,8 @@ export class WorldScene extends Phaser.Scene {
   private tagOffset(c: Customer): Pt {
     const k = this.P.k;
     const cells = this.hooks.content.map.pickupCells;
+    // 斜俯視排隊的人放在右下方，不蓋到收銀的名稱、工作編號和前一個人
+    if (this.P.mode === 'iso' && c.state === 'QUEUED') return { x: 56, y: 34 };
     if (this.P.mode !== 'iso' || c.state !== 'WAIT_PICKUP') return { x: 0, y: -(this.P.mode === 'iso' ? 60 : 52 * k) };
     const pts = cells.map((q) => this.P.floor(q.x, q.y));
     const mid = { x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length };
@@ -969,7 +972,9 @@ export class WorldScene extends Phaser.Scene {
       this.ring(b.x, b.y, P.mode === 'iso' ? 34 : 36, ratio, !counting ? 0x9b9b9b : ratio > 0.35 ? C.ok : ratio > 0.15 ? C.warnRing : C.bad, 6);
     }
     if (c.state === 'SEATED') this.text(b.x, b.y - 44 * k, '喝咖啡', 22, INK, false);
-    if (!leaving && c.state !== 'SEATED' && c.state !== 'TO_SEAT') {
+    // 斜俯視走去取餐區的路上先不掛單號，走到定位再顯示，才不會跟別人的疊在一起（單號在上方訂單列一直看得到）
+    const walkingToPickup = P.mode === 'iso' && c.state === 'TO_PICKUP';
+    if (!leaving && !walkingToPickup && c.state !== 'SEATED' && c.state !== 'TO_SEAT') {
       const order = c.orderId ? sim.orders.find((o) => o.id === c.orderId) : null;
       const r = this.hooks.content.recipes[c.product];
       const at = this.tagOffset(c);

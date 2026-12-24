@@ -2,6 +2,7 @@ import type { Content } from '../domain/content';
 import { applyPlan, checkPlan, defaultPlan, needsRescue } from '../domain/daily_plan';
 import type { DayPlan, DayReport, GameState } from '../domain/types';
 import { readSave, writeSave, type SaveEnvelope } from '../persistence/game_save';
+import { migratePrices } from '../persistence/price_migration';
 import type { SaveStore } from '../persistence/save_store';
 import { DaySim } from './simulation';
 
@@ -9,6 +10,7 @@ export function newGameState(content: Content, seed: string): GameState {
   return {
     schemaVersion: 1,
     contentVersion: content.version,
+    priceBasis: content.economy.priceBasis,
     gameSeed: seed,
     day: 1,
     cash: content.economy.startingCash,
@@ -53,7 +55,8 @@ export class GameSession {
       const note = res.reason === 'corrupt' ? '存檔損毀，已開新遊戲' : res.reason === 'too_new' ? '存檔版本比遊戲新，沒有讀取' : null;
       return { session: s, resumed: false, note };
     }
-    const save = res.save;
+    const { save, changed } = migratePrices(content, res.save);
+    const priceNote = changed ? `金額改成台灣物價，這份存檔的現金和拿鐵售價已照比例換算（現金 $${save.state.cash}）。` : '';
     s.lastPlayed = save.lastPlayed;
     s.state = save.state;
     if (save.stage === 'OPENING' && save.plan && save.lastPlayed) {
@@ -62,13 +65,13 @@ export class GameSession {
       s.stage = 'PLAN';
       s.draft = save.plan;
       s.startDay();
-      return { session: s, resumed: true, note: (res.fromBackup ? '主存檔有問題，已讀取備份；' : '') + '未結算的營業已重新開始' };
+      return { session: s, resumed: true, note: (res.fromBackup ? '主存檔有問題，已讀取備份；' : '') + priceNote + '未結算的營業已重新開始' };
     }
     s.stage = 'PLAN';
     s.draft = defaultPlan(content, s.state);
     const prev = s.state.reports[s.state.day - 1];
     s.lastReport = prev ?? null;
-    return { session: s, resumed: true, note: res.fromBackup ? '主存檔有問題，已讀取備份' : null };
+    return { session: s, resumed: true, note: [res.fromBackup ? '主存檔有問題，已讀取備份。' : '', priceNote].join('') || null };
   }
 
   get canRescue(): boolean {

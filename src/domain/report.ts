@@ -41,13 +41,13 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
 
   // 診斷：依損失大小排序，最多三條，每條都指向一個明天能改的決定。
   const issues: { weight: number; title: string; detail: string }[] = [];
-  if (milkOut > 0) issues.push({ weight: milkOut * 65, title: `拿鐵缺料 ${milkOut} 次`, detail: '鮮奶不夠。明天可以多進一些鮮奶（只放 2 天，別一次買太多）。' });
-  if (beanOut > 0) issues.push({ weight: beanOut * 45, title: `咖啡缺料 ${beanOut} 次`, detail: '咖啡豆或杯子不夠，明天多進一些豆子。' });
+  if (milkOut > 0) issues.push({ weight: milkOut * content.recipes.DR02.basePrice, title: `拿鐵缺料 ${milkOut} 次`, detail: '鮮奶不夠。明天可以多進一些鮮奶（只放 2 天，別一次買太多）。' });
+  if (beanOut > 0) issues.push({ weight: beanOut * content.recipes.DR01.basePrice, title: `咖啡缺料 ${beanOut} 次`, detail: '咖啡豆或杯子不夠，明天多進一些豆子。' });
   if (latteRejected > 0) issues.push({ weight: latteRejected * r.lattePrice * 0.8, title: `${latteRejected} 位客人嫌拿鐵貴`, detail: `今天拿鐵 ${r.lattePrice} 元。降價會多接一些單，但每杯賺得少。` });
-  if (timeouts > 0) issues.push({ weight: timeouts * 55, title: `${timeouts} 位客人等太久走了`, detail: '試著先接單、同時開磨豆和奶泡，讓機器自己跑時去做別的事。' });
-  if (retailOut > 0) issues.push({ weight: retailOut * 30, title: `貨架空了 ${retailOut} 次`, detail: '點倉庫拿貨，再點對應的貨架補上。' });
-  if (m.lost.no_seat > 0) issues.push({ weight: m.lost.no_seat * 40, title: `${m.lost.no_seat} 位想內用的客人沒位子`, detail: '客人離開後要把桌上的髒杯收去洗，座位才會空出來。' });
-  if (m.lost.queue_full > 0) issues.push({ weight: m.lost.queue_full * 50, title: `隊伍滿了 ${m.lost.queue_full} 次`, detail: '收銀台前最多排 6 位，先接單能讓隊伍動起來。' });
+  if (timeouts > 0) issues.push({ weight: timeouts * content.recipes.DR01.basePrice, title: `${timeouts} 位客人等太久走了`, detail: '試著先接單、同時開磨豆和奶泡，讓機器自己跑時去做別的事。' });
+  if (retailOut > 0) issues.push({ weight: retailOut * content.recipes.RET02.basePrice, title: `貨架空了 ${retailOut} 次`, detail: '點倉庫拿貨，再點對應的貨架補上。' });
+  if (m.lost.no_seat > 0) issues.push({ weight: m.lost.no_seat * content.recipes.DR01.basePrice, title: `${m.lost.no_seat} 位想內用的客人沒位子`, detail: '客人離開後要把桌上的髒杯收去洗，座位才會空出來。' });
+  if (m.lost.queue_full > 0) issues.push({ weight: m.lost.queue_full * content.recipes.DR01.basePrice, title: `隊伍滿了 ${m.lost.queue_full} 次`, detail: '收銀台前最多排 6 位，先接單能讓隊伍動起來。' });
   if (r.summary.waste > 0) issues.push({ weight: r.summary.waste, title: `浪費 ${r.summary.waste} 元`, detail: '放太久的濃縮、奶泡，收店時置物檯沒用完的，還有過期的鮮奶都算在這裡。' });
   issues.sort((a, b) => b.weight - a.weight);
   for (const i of issues.slice(0, 3)) diagnosis.push({ title: i.title, detail: i.detail });

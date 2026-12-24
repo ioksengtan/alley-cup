@@ -48,6 +48,8 @@ export type ClerkJob = 'CASHIER' | 'CLEAN' | 'RESTOCK' | 'GRIND' | 'STEAM';
 export interface ClerkSpec {
   id: ClerkJob;
   name: string;
+  hourlyWage: Money;
+  /** 一個營業日的薪水 = 時薪 × 營業日代表的分鐘數（載入時算好）。 */
   wage: Money;
   speed: number;
   desc: string;
@@ -216,6 +218,8 @@ export interface GameState {
   lattePrice: Money;
   tutorialDone: boolean;
   nextLotSeq: number;
+  /** 金額用哪一版物價；沒有這欄的是 0.5.0 以前的存檔。 */
+  priceBasis?: string;
   reports: Record<number, DayReport>;
   lastPlan: DayPlan | null;
 }
