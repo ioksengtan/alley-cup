@@ -69,15 +69,30 @@ button:disabled { opacity: .45; cursor: default; }
 #banner .step { font-size: 14px; opacity: .8; white-space: nowrap; }
 #banner .txt { flex: 1; }
 #banner button { min-height: 44px; background: transparent; color: #fff8ee; border-color: #fff8ee88; font-size: 14px; padding: 0 8px; }
-#toasts { position: absolute; left: 0; right: 0; bottom: 8px; display: grid; justify-items: center; gap: 4px; pointer-events: none; }
+#btn-auto { position: absolute; left: 8px; bottom: 8px; min-height: 44px; padding: 2px 12px; font-size: 14px; line-height: 1.2; text-align: left; background: #fffaf2e6; border-color: var(--line); }
+#btn-auto[aria-pressed="true"] { background: var(--ok); color: #fff8ee; border-color: var(--ok); }
+#btn-auto.manual { background: #8a5a14; border-color: #8a5a14; }
+#btn-auto small { display: block; font-size: 14px; font-weight: 600; }
+#toasts { position: absolute; left: 0; right: 0; bottom: 64px; display: grid; justify-items: center; gap: 4px; pointer-events: none; }
 .toast { background: #342c26e6; color: #fff8ee; border-radius: 999px; padding: 5px 14px; font-size: 14px; font-weight: 600; max-width: 92%; animation: rise 2.4s forwards; }
 .toast.warn { background: #8a5a14ee; } .toast.bad { background: #8e3328ee; } .toast.good { background: #2f6650ee; }
 @keyframes rise { 0% { opacity: 0; transform: translateY(6px); } 8% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
 
-#actions { grid-area: actions; display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "hand buttons" "tasks buttons"; gap: 2px 10px; padding: 6px 10px 8px; border-top: 2px solid var(--line); background: #f9efe2; }
+#actions { grid-area: actions; display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "helpers helpers" "hand buttons" "tasks buttons"; gap: 2px 10px; padding: 6px 10px 8px; border-top: 2px solid var(--line); background: #f9efe2; }
 #actions .label { font-size: 14px; color: var(--ink2); margin-right: 6px; }
 .hand { grid-area: hand; display: flex; align-items: center; gap: 6px; }
 .small-btn { min-height: 44px; padding: 0 10px; font-size: 14px; }
+.helpers { grid-area: helpers; display: flex; gap: 6px; align-items: stretch; padding-bottom: 4px; }
+.helpers .slot { flex: 1 1 0; min-height: 44px; padding: 2px 4px; border-width: 2px; border-color: var(--line); font-size: 14px; line-height: 1.15; display: grid; place-content: center; text-align: center; }
+.helpers .slot b { font-size: 15px; } .helpers .slot small { font-size: 14px; font-weight: 600; color: var(--ink2); }
+.helpers .slot.fresh { border-color: var(--ok); } .helpers .slot.stale { border-color: var(--bad); } .helpers .slot.stale small { color: var(--bad); }
+.helpers .slot.empty { border-style: dashed; background: transparent; font-weight: 600; color: var(--ink2); }
+.helpers .clerk { flex: 1.35 1 0; min-height: 44px; padding: 2px 6px; font-size: 14px; line-height: 1.15; background: #3f6f8c; color: #fff8ee; border-color: #3f6f8c; }
+.helpers .clerk[aria-pressed="true"] { background: transparent; color: #2f566d; }
+.jobs { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; margin: 6px 0; }
+.jobs button { padding: 4px; min-height: 52px; line-height: 1.2; font-size: 15px; }
+.jobs button small { display: block; font-size: 14px; font-weight: 600; }
+.jobs button[aria-pressed="true"] { background: var(--ink); color: #fff8ee; }
 .held { font-weight: 800; font-size: 17px; }
 .tasks { grid-area: tasks; display: flex; align-items: center; gap: 4px; }
 .tasklist { font-size: 14px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -120,13 +135,17 @@ button:disabled { opacity: .45; cursor: default; }
 .err { color: var(--bad); font-weight: 700; }
 .note { background: #fff1d6; border: 2px solid #e8c98f; border-radius: 12px; padding: 8px 12px; font-size: 14px; }
 .kbd { display: inline-block; border: 1px solid var(--ink2); border-radius: 5px; padding: 0 5px; font-size: 14px; margin: 0 1px; }
+.count { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 700; }
+.count button { min-height: 44px; flex: none; }
+.days { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.days th, .days td { text-align: right; padding: 3px 0; font-size: 14px; } .days th:first-child, .days td:first-child { text-align: left; }
 ul.help { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 
 @media (min-width: 900px) and (min-height: 600px) {
   #app { grid-template-columns: 230px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "status status" "orders stage" "actions actions"; }
   #orders { flex-direction: column; overflow-y: auto; overflow-x: hidden; padding: 8px; }
   .order, .order.queue { width: auto; }
-  #actions { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "hand tasks buttons" "keys keys keys"; }
+  #actions { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "helpers helpers helpers" "hand tasks buttons" "keys keys keys"; }
   .keys { display: block; grid-area: keys; font-size: 14px; color: var(--ink2); }
   /* GDD 12.2：桌面打烊頁採表格＋摘要雙欄 */
   #overlay:not(.dim) .sheet.two { max-width: 1040px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }

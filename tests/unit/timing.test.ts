@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GameClock, secToTicks, TICK_MS } from '../../src/core/game_clock';
 import { DaySim } from '../../src/core/simulation';
-import { cand, content, openingState, runUntil } from '../helpers/fixtures';
+import { DAY, cand, content, openingState, runUntil } from '../helpers/fixtures';
 
 function sim1(cands = [cand('A')]) {
   const { state, plan } = openingState('timing');
@@ -12,26 +12,26 @@ function sim1(cands = [cand('A')]) {
 const serviceStart = () => secToTicks(content.economy.openingSec);
 
 describe('P0-06 耐心與機台', () => {
-  it('零售客進入結帳隊伍就開始耐心倒數，55 秒到就離開', () => {
+  it('零售客進入結帳隊伍就開始耐心倒數，63 秒到就離開', () => {
     const sim = sim1([cand('R', { segment: 'ELDER', product: 'RET01' })]);
     runUntil(sim, (s) => s.queue.length > 0, 2000);
     const joined = sim.tick;
     runUntil(sim, (s) => s.metrics.lost.queue_timeout > 0, 3000);
     expect(sim.metrics.lost.queue_timeout).toBe(1);
-    expect(Math.abs(sim.tick - joined - secToTicks(55))).toBeLessThanOrEqual(2);
+    expect(Math.abs(sim.tick - joined - secToTicks(63))).toBeLessThanOrEqual(2);
     expect(sim.shelf.RET01).toBe(3); // 預留的貨放回貨架
   });
 
-  it('咖啡客在收銀前排隊也有耐心，38 秒沒接單就離開；接單後耐心重新計算', () => {
+  it('咖啡客在收銀前排隊也有耐心，44 秒沒接單就離開；接單後耐心重新計算', () => {
     const sim = sim1();
     runUntil(sim, (s) => s.queue.length > 0);
     const joined = sim.tick;
     runUntil(sim, (s) => s.metrics.lost.queue_timeout > 0, 2000);
-    expect(Math.abs(sim.tick - joined - secToTicks(38))).toBeLessThanOrEqual(2);
+    expect(Math.abs(sim.tick - joined - secToTicks(44))).toBeLessThanOrEqual(2);
     expect(sim.ledger.sum('SALE')).toBe(0);
   });
 
-  it('接單後 38 秒沒交餐就取消，不收款', () => {
+  it('接單後 44 秒沒交餐就取消，不收款', () => {
     const sim = sim1();
     runUntil(sim, (s) => s.queue.length > 0);
     sim.enqueue({ type: 'INTERACT', target: 'CASHIER' });
@@ -39,8 +39,8 @@ describe('P0-06 耐心與機台', () => {
     const accepted = sim.tick;
     runUntil(sim, (s) => s.orders[0]!.status === 'ABANDONED', 2000);
     expect(sim.orders[0]!.reason).toBe('order_timeout');
-    expect(sim.tick - accepted).toBeGreaterThanOrEqual(secToTicks(38) - 1);
-    expect(sim.tick - accepted).toBeLessThanOrEqual(secToTicks(38) + 2);
+    expect(sim.tick - accepted).toBeGreaterThanOrEqual(secToTicks(44) - 1);
+    expect(sim.tick - accepted).toBeLessThanOrEqual(secToTicks(44) + 2);
     expect(sim.ledger.sum('SALE')).toBe(0);
   });
 
@@ -53,7 +53,7 @@ describe('P0-06 耐心與機台', () => {
     const ready = sim.tick;
     runUntil(sim, (s) => s.stations.ESPRESSO.phase === 'WASTE', 1000);
     expect(sim.tick - ready).toBe(secToTicks(10));
-    expect(sim.ledger.sum('WASTE')).toBe(9);
+    expect(sim.ledger.sum('WASTE')).toBe(12 * DAY);
     runUntil(sim, (s) => s.stations.ESPRESSO.phase === 'EMPTY', 200);
     expect(sim.stations.ESPRESSO.phase).toBe('EMPTY');
   });

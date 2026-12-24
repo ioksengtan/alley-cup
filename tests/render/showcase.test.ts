@@ -5,6 +5,7 @@ import { DaySim } from '../../src/core/simulation';
 import { makeBot } from '../../src/dev/bot';
 import { suggestNext } from '../../src/domain/hints';
 import { createGame } from '../../src/presentation/world_scene';
+import type { ClerkJob } from '../../src/domain/types';
 import { content, openingState } from '../helpers/fixtures';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -12,7 +13,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 it('showcase frames', async () => {
   const out = process.env.SHOT_DIR ?? 'tests/render/out';
   mkdirSync(out, { recursive: true });
-  const { state, plan } = openingState('showcase');
+  const { state, plan } = openingState('showcase', (p) => (p.clerk = (process.env.CLERK as ClerkJob) ?? 'GRIND'));
   state.tutorialDone = false;
   const sim = new DaySim(content, state, plan, { tutorial: true });
   const parent = document.createElement('div');
@@ -27,11 +28,12 @@ it('showcase frames', async () => {
     onCommand: () => undefined, afterFrame: () => undefined,
   });
   await wait(1500);
-  const bot = makeBot();
+  const bot = makeBot({ prep: true });
   const shot = async (name: string) => {
     await wait(150);
     writeFileSync(`${out}/${process.env.VIEW === 'top' ? '正俯視' : '斜俯視'}-${name}.png`, Buffer.from(game.canvas.toDataURL('image/png').split(',')[1]!, 'base64'));
   };
+  let hold = false, full = false;
   let tut = false, busy = 0, close = false, flash = false;
   for (let i = 0; i < 12000 && sim.phase !== 'DONE'; i++) {
     bot(sim);
@@ -44,6 +46,8 @@ it('showcase frames', async () => {
       flash = true;
       await shot('04-尖峰完成閃光');
     }
+    if (!hold && sim.phase === 'SERVICE' && sim.hold.filter(Boolean).length >= 2 && crowd >= 5 && sim.clerk!.progress > 0) { hold = true; await shot('05-置物檯與店員'); }
+    if (!full && sim.queue.length >= 5) { full = true; await shot('06-尖峰排隊'); }
     if (!close && sim.phase === 'CLOSE') { close = true; await shot('03-打烊收尾'); }
   }
   console.log('report', JSON.stringify({ rev: sim.report?.revenue, profit: sim.report?.profit, done: sim.completedCount, tut, busy, close }));

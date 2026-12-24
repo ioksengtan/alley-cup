@@ -3,7 +3,8 @@ import { GameSession } from '../../src/core/session';
 import { replayDay } from '../../src/core/simulation';
 import { makeBot } from '../../src/dev/bot';
 import { inventoryValue } from '../../src/domain/inventory';
-import { readSave, SAVE_KEY } from '../../src/persistence/game_save';
+import { readSave, SAVE_KEY, writeSave } from '../../src/persistence/game_save';
+import { makeLot } from '../../src/domain/inventory';
 import { MemoryStore } from '../../src/persistence/save_store';
 import { content, newSession, playDayWithBot } from '../helpers/fixtures';
 
@@ -115,5 +116,61 @@ describe('P0-11 可重播', () => {
       expect(inventoryValue(again.result!.lots)).toBe(inventoryValue(sim.result!.lots));
       expect(again.result!.lots).toEqual(sim.result!.lots);
     }
+  });
+});
+
+describe('舊存檔換成台灣物價', () => {
+  it('現金、拿鐵售價、庫存成本照比例換算一次；再讀不會重複換算', () => {
+    const store = new MemoryStore();
+    const s = newSession('old', store);
+    s.confirmPlan(s.draft);
+    playToday(s);
+    const saved = readSave(store);
+    if (!saved.ok) throw new Error('no save');
+    // 做一份 0.5.0 以前的存檔：沒有 priceBasis、舊價格
+    const old = structuredClone(saved.save);
+    const toOld = (st: typeof old.state) => {
+      delete st.priceBasis;
+      st.cash = 1200;
+      st.lattePrice = 95;
+      st.lots = [makeLot('X', 'BEAN', 7, 9, 1, 30), makeLot('R', 'TAKEOUT_CUP', 2, 0, 1, null)];
+    };
+    toOld(old.state);
+    toOld(old.lastPlayed!.prePlan);
+    const { checksum: _sum, ...env } = old;
+    writeSave(store, env);
+    const first = GameSession.resume(content, store, 'x');
+    expect(first.note).toContain('整天結算');
+    expect(first.session.state.cash).toBe(32000);
+    expect(first.session.state.lattePrice).toBe(115); // 95/65 × 80 = 116.9 → 5 元一階
+    expect(first.session.state.lots.map((l) => l.unitCost)).toEqual([240, 0]);
+    expect(first.session.lastPlayed!.prePlan.cash).toBe(32000);
+    // 玩一天後存檔已是新版，再讀不換算
+    first.session.confirmPlan(first.session.draft);
+    playToday(first.session);
+    const cash = first.session.state.cash;
+    const again = GameSession.resume(content, store, 'x');
+    expect(again.session.state.cash).toBe(cash);
+    expect(again.note).toBeNull();
+  });
+
+  it('只算 30 分鐘的台灣物價存檔：現金乘 20、拿鐵售價不動', () => {
+    const store = new MemoryStore();
+    const s = newSession('half', store);
+    s.confirmPlan(s.draft);
+    playToday(s);
+    const saved = readSave(store);
+    if (!saved.ok) throw new Error('no save');
+    const old = structuredClone(saved.save);
+    old.state.priceBasis = 'TW-2026-12';
+    old.state.cash = 1244;
+    old.state.lattePrice = 95;
+    old.state.lots = [makeLot('X', 'FRESH_MILK', 3, 18, 1, 5)];
+    const { checksum: _sum, ...env } = old;
+    writeSave(store, env);
+    const { session, note } = GameSession.resume(content, store, 'x');
+    expect(note).toContain('24,880');
+    expect(session.state).toMatchObject({ cash: 24880, lattePrice: 95 });
+    expect(session.state.lots[0]!.unitCost).toBe(360);
   });
 });

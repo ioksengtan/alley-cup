@@ -24,6 +24,15 @@ export function expectedCandidates(content: Content, reputation: number): number
   return clamp(Math.round(d.B * (0.75 + 0.08 * reputation)), d.min, d.cap);
 }
 
+/**
+ * 尖峰多出來的候選客（GDD 5 沒有，2026-12-24 依使用者要求加）：跟著口碑走，
+ * 只加在尖峰段，平穩和收尾的客人不變。
+ */
+export function rushExtraCandidates(content: Content, reputation: number): number {
+  const d = content.customers.demand;
+  return Math.max(0, Math.round(d.rushExtraPerStar * (reputation - d.rushExtraFrom)));
+}
+
 /** 價格接受機率 A = clamp(0.85 − k×(P/Pref − 1), 0.05, 1)。 */
 export function acceptanceProbability(content: Content, k: number, price: number, refPrice: number): number {
   const a = content.customers.acceptance;
@@ -69,8 +78,31 @@ export function generateCandidates(
   daySeed: string,
   count: number,
   serviceSec: number,
+  rushExtra = 0,
 ): Candidate[] {
-  const rngCount = stream(daySeed, 'candidates');
+  const base = drawCandidates(content, daySeed, 'candidates', 'C', count, serviceSec);
+  if (rushExtra <= 0) return base;
+  // 尖峰加客用另一條亂數，原本那批客人的時間和口味完全不變
+  const i = content.customers.pacing.findIndex((p) => p.id === 'RUSH');
+  const rush = content.customers.pacing[i];
+  if (!rush) return base;
+  const from = i === 0 ? 0 : content.customers.pacing[i - 1]!.until;
+  const extra = drawCandidates(content, daySeed, 'rush', 'R', rushExtra, serviceSec, [from, rush.until]);
+  return [...base, ...extra].sort(byArrival);
+}
+
+const byArrival = (a: Candidate, b: Candidate): number => a.arriveTick - b.arriveTick || (a.id < b.id ? -1 : 1);
+
+function drawCandidates(
+  content: Content,
+  daySeed: string,
+  streamName: string,
+  prefix: string,
+  count: number,
+  serviceSec: number,
+  within: readonly [number, number] = [0, 1],
+): Candidate[] {
+  const rngCount = stream(daySeed, streamName);
   const spawnEnd = serviceSec * content.customers.demand.spawnEndFraction;
   const weights = Object.fromEntries(content.segments.map((s) => [s.id, s.weight])) as Record<SegmentId, number>;
   const list: Candidate[] = [];
@@ -84,11 +116,12 @@ export function generateCandidates(
     const dineInRoll = rngCount.next();
     const takeoutRoll = rngCount.next();
     const substituteRoll = rngCount.next();
-    const [w0, w1] = seg.window;
+    const w0 = Math.max(seg.window[0], within[0]);
+    const w1 = Math.min(seg.window[1], within[1]);
     // 來客時間：在客群的時段內，依「平穩→尖峰→收尾」節奏分布
     const sec = 2 + paceSample(content.customers.pacing, w0, w1, t) * (spawnEnd - 2);
     list.push({
-      id: `C${i + 1}`,
+      id: `${prefix}${i + 1}`,
       arriveTick: secToTicks(sec),
       segment,
       product,
@@ -98,8 +131,7 @@ export function generateCandidates(
       substituteRoll,
     });
   }
-  list.sort((a, b) => a.arriveTick - b.arriveTick || (a.id < b.id ? -1 : 1));
-  return list;
+  return list.sort(byArrival);
 }
 
 /** 各品項預估需求（已含價格接受率），給打烊預報與建議進貨用。 */
@@ -108,7 +140,7 @@ export function expectedDemandByProduct(
   reputation: number,
   lattePrice: number,
 ): Record<ProductId, number> {
-  const n = expectedCandidates(content, reputation);
+  const n = expectedCandidates(content, reputation) + rushExtraCandidates(content, reputation);
   const totalW = content.segments.reduce((s, x) => s + x.weight, 0);
   const out: Record<ProductId, number> = { DR01: 0, DR02: 0, RET01: 0, RET02: 0 };
   for (const seg of content.segments) {

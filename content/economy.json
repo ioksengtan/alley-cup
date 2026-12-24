@@ -1,7 +1,9 @@
 {
-  "startingCash": 1500,
+  "priceBasis": "TW-2026-12-DAY",
+  "day": { "playedMinutes": 30, "openHours": 10, "openDaysPerMonth": 26 },
+  "monthlyFixed": { "rent": 25000, "utilities": 10000, "misc": 5000 },
+  "startingCash": 40000,
   "startingReputation": 3.0,
-  "fixedCostPerDay": 100,
   "serviceSec": 180,
   "closeGraceSec": 15,
   "openingSec": 3,
@@ -10,12 +12,12 @@
   "baseQuality": 80,
   "goodTimingBonus": 5,
   "maxBonusStations": 2,
-  "tipRate": 0.12,
+  "tipRate": 0,
   "ambience": 0.5,
   "priceMinFactor": 0.7,
   "priceMaxFactor": 1.6,
   "priceStep": 5,
   "suggestBuffer": 1.15,
   "playerSpeed": 3,
-  "rescue": { "customers": 4, "fixedCost": 30, "freeBeans": 4, "freeCups": 4 }
+  "rescue": { "customers": 4, "fixedCost": 500, "freeBeans": 4, "freeCups": 4 }
 }

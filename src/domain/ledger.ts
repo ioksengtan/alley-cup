@@ -48,6 +48,7 @@ export class Ledger {
         inventoryCostDelta = -amount;
         break;
       case 'FIXED':
+      case 'WAGE':
         cashDelta = -amount;
         break;
       case 'RESCUE':
@@ -83,10 +84,11 @@ export interface DaySummary {
   cogs: Money;
   waste: Money;
   fixed: Money;
+  wage: Money;
   profit: Money;
 }
 
-/** 6.2 公式：營業利潤 = 營業額 − COGS − 浪費 − 固定費（P0 無日薪）。 */
+/** 6.2 公式：營業利潤 = 營業額 − COGS − 浪費 − 固定費 − 店員日薪。 */
 export function summarize(ledger: Ledger): DaySummary {
   const itemRevenue = ledger.sum('SALE');
   const tips = ledger.sum('TIP');
@@ -94,5 +96,6 @@ export function summarize(ledger: Ledger): DaySummary {
   const cogs = ledger.sum('COGS');
   const waste = ledger.sum('WASTE');
   const fixed = ledger.sum('FIXED');
-  return { itemRevenue, tips, revenue, cogs, waste, fixed, profit: revenue - cogs - waste - fixed };
+  const wage = ledger.sum('WAGE');
+  return { itemRevenue, tips, revenue, cogs, waste, fixed, wage, profit: revenue - cogs - waste - fixed - wage };
 }
