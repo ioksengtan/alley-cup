@@ -10,9 +10,10 @@ export const content = getContent();
 /** 整天是眼前的幾倍；帳本金額 = 單價 × DAY。 */
 export const DAY = content.economy.dayScale;
 
-export function openingState(seed = 'test-seed', mutate?: (plan: DayPlan) => void): { state: GameState; plan: DayPlan } {
+export function openingState(seed = 'test-seed', mutate?: (plan: DayPlan) => void, before?: (state: GameState) => void): { state: GameState; plan: DayPlan } {
   const s0 = newGameState(content, seed);
   s0.tutorialDone = true;
+  before?.(s0);
   const plan = defaultPlan(content, s0);
   mutate?.(plan);
   const applied = applyPlan(content, s0, plan);

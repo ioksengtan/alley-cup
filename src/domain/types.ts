@@ -10,6 +10,7 @@ export type StockId = 'BEAN' | 'FRESH_MILK' | 'BOTTLED_MILK' | 'COOKIE' | 'TAKEO
 export type ProductId = 'DR01' | 'DR02' | 'RET01' | 'RET02';
 export type RetailId = 'RET01' | 'RET02';
 export type SegmentId = 'OFFICE' | 'STUDENT' | 'ELDER';
+export type TableId = 'TABLE_1' | 'TABLE_2' | 'TABLE_3' | 'TABLE_4' | 'TABLE_5';
 export type StationId =
   | 'GRINDER'
   | 'ESPRESSO'
@@ -20,8 +21,8 @@ export type StationId =
   | 'STORAGE'
   | 'SHELF_A'
   | 'SHELF_B'
-  | 'TABLE_1'
-  | 'TABLE_2'
+  | 'ESPRESSO_2'
+  | TableId
   | 'HOLD';
 export type StationKind =
   | 'GRINDER'
@@ -44,7 +45,9 @@ export interface HoldSpec {
 }
 
 /** 店員一次只做一種工作（GDD 9.2）。 */
-export type ClerkJob = 'CASHIER' | 'CLEAN' | 'RESTOCK' | 'GRIND' | 'STEAM';
+export type ClerkJob = 'CASHIER' | 'SERVER' | 'GRIND' | 'STEAM' | 'FLOOR';
+/** 0.6.0 以前洗杯、補貨是兩種工作，現在合成外場。 */
+export type OldClerkJob = ClerkJob | 'CLEAN' | 'RESTOCK';
 export interface ClerkSpec {
   id: ClerkJob;
   name: string;
@@ -94,6 +97,44 @@ export interface StationSpec {
   deliverSec?: number;
   product?: RetailId;
   hold?: Record<HoldKind, HoldSpec>;
+  /** 要擴店才有的站點。 */
+  optional?: boolean;
+}
+
+/** 擴店方案（GDD 9.1 的 SEAT、E2 提前；HALL 是新增的）。 */
+export type UpgradeId = 'SEATS' | 'DUAL' | 'HALL';
+export interface UpgradeSpec {
+  id: UpgradeId;
+  name: string;
+  cost: Money;
+  fixedPerDay: Money;
+  /** 要先有其中一個才能買；空的代表隨時可買。 */
+  needsAny: UpgradeId[];
+  /** 擴店後多出來的客人（眼前幾位）；原店的客數不變。 */
+  guests: { count: number; dineIn: boolean; when: 'ALL' | 'CALM'; audience: Record<SegmentId, number> };
+  desc: string;
+  costNote: string;
+}
+
+export type AdId = 'SOCIAL' | 'FLYER' | 'FOODIE';
+export interface AdSpec {
+  id: AdId;
+  name: string;
+  cost: Money;
+  /** 每天多出的來客比例，長度就是天數。 */
+  boost: number[];
+  audience: Record<SegmentId, number>;
+  desc: string;
+  costNote: string;
+}
+/** 正在跑的廣告。 */
+export interface AdRun {
+  id: AdId;
+  boughtDay: number;
+  /** 已經跑了幾天。 */
+  daysDone: number;
+  /** 太快重複買同一種，效果打折。 */
+  factor: number;
 }
 
 export interface SegmentSpec {
@@ -138,8 +179,16 @@ export interface DayPlan {
   lattePrice: Money; // 拿鐵售價
   purchase: Record<StockId, number>;
   rescue: boolean;
-  /** 今天請的店員；沒請就不填（舊存檔也沒有這欄）。 */
-  clerk?: ClerkJob;
+  /** 0.6.0 以前的欄位：只請一位。新的計畫用 clerks；兩個都有時看 clerks（見 planClerks）。 */
+  clerk?: OldClerkJob;
+  /** 今天上班的店員，每種工作最多一位，先排的在前。 */
+  clerks?: ClerkJob[];
+  /** 玩家排的班表；自動營業付不出薪水時 clerks 會比它少。 */
+  roster?: ClerkJob[];
+  /** 今天開店前完工的擴店。 */
+  build?: UpgradeId[];
+  /** 今天開始跑的廣告。 */
+  ad?: AdId;
 }
 
 export type LossReason =
@@ -178,8 +227,38 @@ export interface DayMetrics {
   satisfaction: number[];
   /** 以下三項 0.5.0 才有，舊存檔的結算沒有。 */
   clerkTasks?: number;
+  /** 以下 0.7.0 才有。每位店員做了幾件事、忙了幾個 tick。 */
+  staff?: Partial<Record<ClerkJob, { tasks: number; busyTicks: number }>>;
+  /** 店長的時間花在哪一類工作（tick）。 */
+  playerTicks?: Partial<Record<WorkKind, number>>;
+  /** 有單在等濃縮、但每個萃取頭都在忙的 tick。 */
+  espressoWaitTicks?: number;
+  /** 收銀因為取餐區站滿而停住的 tick。 */
+  pickupFullTicks?: number;
+  /** 桌上放著髒杯、不能坐的 tick（每張桌子各算）。 */
+  dirtyTicks?: number;
+  /** 廣告帶來的客人；margin 是全天毛利。 */
+  ad?: { came: number; served: number; lost: number; margin: Money };
   holdPut?: number;
   holdWasted?: number;
+}
+
+/** 店長的時間花在哪一類工作；分類跟店員一樣，才能說請誰有用。 */
+export type WorkKind = ClerkJob;
+
+/** 每天留一行，日報清掉後還查得到。金額都是全天。 */
+export interface DayRow {
+  day: number;
+  revenue: Money;
+  profit: Money;
+  cash: Money;
+  star: number | null;
+  rep: number;
+  /** 眼前進店、走掉的客人數。 */
+  guests: number;
+  lost: number;
+  clerks: number;
+  invest: Money;
 }
 
 export interface DayReport {
@@ -198,7 +277,15 @@ export interface DayReport {
   fixed: Money;
   /** 店員日薪與工作；0.5.0 才有。 */
   wage?: Money;
-  clerk?: ClerkJob;
+  clerk?: OldClerkJob;
+  clerks?: ClerkJob[];
+  /** 排了班但付不出薪水、今天沒上班的店員。 */
+  resting?: ClerkJob[];
+  /** 今天花在擴店和廣告的錢，不算在營業利潤裡。 */
+  invest?: Money;
+  build?: UpgradeId[];
+  adRun?: AdRun;
+  upgrades?: UpgradeId[];
   profit: Money;
   cashEnd: Money;
   inventoryValue: Money;
@@ -227,4 +314,10 @@ export interface GameState {
   priceBasis?: string;
   reports: Record<number, DayReport>;
   lastPlan: DayPlan | null;
+  /** 以下 0.7.0 才有，舊存檔讀取時補上。 */
+  upgrades?: { id: UpgradeId; day: number }[];
+  ad?: AdRun | null;
+  /** 每種廣告上次是哪天買的。 */
+  adBought?: Partial<Record<AdId, number>>;
+  history?: DayRow[];
 }

@@ -35,12 +35,11 @@ export const OUTPUT_SCALE = 2;
 export const ISO_TILE = { w: 64, h: 32 }; // 邏輯尺寸
 export const TOP_CELL = 96;
 
-/** 顯示範圍：內場 8×10 格加上一圈薄牆。 */
-const REGION = { x0: 0.25, x1: 8.75, y0: 0.25, y1: 10.75 };
-
-export function makeProjection(mode: ViewMode): Projection {
+/** size 是地圖大小（含外牆）；原店 10×12，加大店面會多幾列。顯示範圍是店內加上一圈薄牆。 */
+export function makeProjection(mode: ViewMode, size: { width: number; height: number } = { width: 10, height: 12 }): Projection {
+  const REGION = { x0: 0.25, x1: size.width - 1.25, y0: 0.25, y1: size.height - 1.25 };
   if (mode === 'top') {
-    const view = { x0: 0.7, y0: 0.7, w: 8.6, h: 10.6 };
+    const view = { x0: 0.7, y0: 0.7, w: size.width - 1.4, h: size.height - 1.4 };
     const c = TOP_CELL;
     return {
       mode,

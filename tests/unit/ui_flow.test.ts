@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorldHooks } from '../../src/presentation/world_scene';
+import { GameSession } from '../../src/core/session';
 import { makeBot } from '../../src/dev/bot';
 import { MemoryStore } from '../../src/persistence/save_store';
 import { content } from '../helpers/fixtures';
@@ -73,7 +74,8 @@ describe('介面流程（jsdom，Phaser 以假物件代替）', () => {
       playDay();
       expect(document.getElementById('overlay')!.textContent).toContain(`Day ${d} 結算`);
     }
-    expect(document.getElementById('overlay')!.textContent).toContain('三天原型跑完了');
+    expect(document.getElementById('overlay')!.textContent).toContain('經營');
+    expect(document.getElementById('overlay')!.textContent).toContain('最近 3 天');
 
     // 重新整理：同一個存檔繼續 Day 4
     document.body.innerHTML = body;
@@ -134,6 +136,8 @@ describe('置物檯與店員的介面', () => {
     job('GRIND').click();
     expect(job('GRIND').getAttribute('aria-pressed')).toBe('true');
     expect(document.getElementById('overlay')!.textContent).toContain('店員薪水（磨豆');
+    job('GRIND').click(); // 再點一下取消
+    expect(job('GRIND').getAttribute('aria-pressed')).toBe('false');
     job('CASHIER').click();
     click('pl-go');
     const sim = hooks!.getSim()!;
@@ -150,20 +154,21 @@ describe('置物檯與店員的介面', () => {
     hooks!.afterFrame(0);
     expect(sim.holdItem(1)?.kind).toBe('GROUNDS');
     expect(slots()[1]!.textContent).toContain('咖啡粉');
-    click('btn-clerk');
+    document.querySelector<HTMLButtonElement>('[data-clerk="CASHIER"]')!.click();
     sim.step();
     hooks!.afterFrame(0);
     expect(sim.clerk!.paused).toBe(true);
-    expect(document.getElementById('btn-clerk')!.textContent).toContain('回來收銀');
+    expect(document.querySelector('[data-clerk="CASHIER"]')!.textContent).toContain('回來收銀');
     playDay();
     expect(document.getElementById('overlay')!.textContent).toContain('店員薪水（收銀）');
   }, 20000);
 
-  it('自動營業：打開後完全不碰畫面跑完三天，停在第三天結算；設定會記住', () => {
+  it('自動營業：打開後完全不碰畫面一直跑，停在滿月那天的結算；設定會記住', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
     try {
       const store = new MemoryStore();
-      new App(content, store, { seed: 'ui-auto', dev: false });
+      const short = { ...content, shop: { ...content.shop, monthDays: 3 } }; // 測試用 3 天當一個月
+      new App(short, store, { seed: 'ui-auto', dev: false });
       click('t-auto');
       click('t-new');
       const overlay = document.getElementById('overlay')!;
@@ -186,7 +191,7 @@ describe('置物檯與店員的介面', () => {
         expect(overlay.textContent).toContain(`Day ${d} 結算`);
         if (d < 3) vi.advanceTimersByTime(15_000);
       }
-      expect(overlay.textContent).toContain('最近幾天');
+      expect(overlay.textContent).toContain('滿月結算');
       vi.advanceTimersByTime(120_000);
       expect(overlay.textContent).toContain('Day 3 結算'); // 等玩家決定
       click('r-next');
@@ -203,6 +208,70 @@ describe('置物檯與店員的介面', () => {
       vi.useRealTimers();
     }
   }, 30000);
+
+  it('計畫頁能擴店、打廣告、排三位店員；營業中每位店員各有按鈕，結算說得出投資和廣告', () => {
+    const store = new MemoryStore();
+    const s = new GameSession(content, store, 'ui-biz');
+    s.state.tutorialDone = true;
+    s.state.day = 2;
+    s.state.cash = 300_000;
+    s.goToPlan();
+    s.confirmPlan(s.draft);
+    s.sim!.runUntilDone(20000, makeBot());
+    s.commitDay();
+    new App(content, store, { seed: 'x', dev: false });
+    click('t-continue');
+    click('r-next');
+    const text = () => document.getElementById('overlay')!.textContent!;
+    const buy = (kind: string, id: string) => document.querySelector<HTMLButtonElement>(`[data-${kind}="${id}"]`)!;
+    expect(buy('build', 'HALL').disabled).toBe(true);
+    expect(text()).toContain('要先有加座位或雙頭咖啡機');
+    buy('build', 'SEATS').click();
+    buy('build', 'HALL').click();
+    buy('ad', 'FLYER').click();
+    for (const j of ['CASHIER', 'GRIND', 'FLOOR']) job(j).click();
+    expect(text()).toContain('今天的店員 3 / 3 位');
+    expect(text()).toContain('投資（加座位、加大店面、發傳單，現在付）');
+    // 取消前一項，靠它才能買的也取消，人數跟著少
+    buy('build', 'SEATS').click();
+    expect(buy('build', 'HALL').getAttribute('aria-pressed')).toBe('false');
+    expect(text()).toContain('今天的店員 2 / 2 位');
+    buy('build', 'SEATS').click();
+    buy('build', 'HALL').click();
+    job('FLOOR').click();
+    click('pl-go');
+    const sim = hooks!.getSim()!;
+    expect(hooks!.getContent()).toBe(sim.content);
+    expect(sim.tables).toHaveLength(5);
+    hooks!.afterFrame(0);
+    expect(document.querySelectorAll('#helpers [data-clerk]')).toHaveLength(3);
+    document.querySelector<HTMLButtonElement>('[data-clerk="GRIND"]')!.click();
+    sim.step();
+    expect(sim.clerks.map((c) => c.paused)).toEqual([false, true, false]);
+    playDay();
+    expect(text()).toContain('發傳單 第 1 / 3 天');
+    expect(text()).toContain('今天投資');
+    expect(text()).toContain('店員薪水（收銀、磨豆、外場）');
+  }, 20000);
+
+  it('自動營業可以調速度，玩家一接手就回到正常速度', () => {
+    new App(content, new MemoryStore(), { seed: 'ui-speed', dev: false });
+    click('t-new');
+    click('pl-go');
+    const sim = hooks!.getSim()!;
+    sim.enqueue({ type: 'SKIP_TUTORIAL' });
+    const speed = document.getElementById('btn-speed')!;
+    hooks!.afterFrame(0);
+    expect(speed.hidden).toBe(true);
+    click('btn-auto');
+    click('btn-speed');
+    expect([hooks!.clock.speed, speed.textContent]).toEqual([2, '速度 2×']);
+    click('btn-speed');
+    expect(hooks!.clock.speed).toBe(4);
+    hooks!.onCommand({ type: 'MOVE', cell: { x: 7, y: 2 } });
+    expect(hooks!.clock.speed).toBe(1);
+    expect(speed.hidden).toBe(true);
+  });
 
   it('自動營業中點畫面就換玩家接手，停手後接回；按一下可以關掉', () => {
     new App(content, new MemoryStore(), { seed: 'ui-take', dev: false });

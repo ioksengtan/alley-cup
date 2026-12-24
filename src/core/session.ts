@@ -1,5 +1,6 @@
 import type { Content } from '../domain/content';
 import { applyPlan, checkPlan, defaultPlan, needsRescue } from '../domain/daily_plan';
+import { guestsLost, reportClerks } from '../domain/report';
 import type { DayPlan, DayReport, GameState } from '../domain/types';
 import { readSave, writeSave, type SaveEnvelope } from '../persistence/game_save';
 import { migratePrices } from '../persistence/price_migration';
@@ -21,7 +22,32 @@ export function newGameState(content: Content, seed: string): GameState {
     nextLotSeq: 0,
     reports: {},
     lastPlan: null,
+    upgrades: [],
+    ad: null,
+    adBought: {},
+    history: [],
   };
+}
+
+/** 0.7.0 以前的存檔沒有經營欄位；補上空的，並用留著的日報補出逐日紀錄。 */
+function withHistory(state: GameState): GameState {
+  if (state.history) return state;
+  const history = Object.values(state.reports)
+    .filter((r) => r.dayScale !== undefined)
+    .sort((a, b) => a.day - b.day)
+    .map((r) => ({
+      day: r.day,
+      revenue: r.revenue,
+      profit: r.profit,
+      cash: r.cashEnd,
+      star: r.scoreToday,
+      rep: r.reputationAfter,
+      guests: r.metrics.candidates - r.metrics.lost.price_rejected,
+      lost: guestsLost(r.metrics),
+      clerks: reportClerks(r).length,
+      invest: 0,
+    }));
+  return { ...state, upgrades: state.upgrades ?? [], ad: state.ad ?? null, adBought: state.adBought ?? {}, history };
 }
 
 /**
@@ -58,7 +84,7 @@ export class GameSession {
     const { save, changed } = migratePrices(content, res.save);
     const priceNote = changed ? `金額改成整天結算（台灣物價），這份存檔的現金已照比例換算成 $${save.state.cash.toLocaleString('zh-TW')}。` : '';
     s.lastPlayed = save.lastPlayed;
-    s.state = save.state;
+    s.state = withHistory(save.state);
     if (save.stage === 'OPENING' && save.plan && save.lastPlayed) {
       // 營業途中重新整理：回到該天確認計畫後的開店前狀態，重開營業。
       s.openingPlan = save.plan;

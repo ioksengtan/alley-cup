@@ -1,7 +1,8 @@
 import { TICKS_PER_SEC } from '../core/game_clock';
 import type { Content } from './content';
+import { planClerks } from './shop';
 import type { DaySummary } from './ledger';
-import type { ClerkJob, DayMetrics, DayReport, Money, ReviewCard, StockId } from './types';
+import type { AdRun, ClerkJob, DayMetrics, DayReport, Money, ReviewCard, StockId, UpgradeId } from './types';
 
 export interface ReportInput {
   day: number;
@@ -17,7 +18,22 @@ export interface ReportInput {
   reputationAfter: number;
   metrics: DayMetrics;
   expired: { stockId: StockId; qty: number; cost: Money }[];
-  clerk?: ClerkJob;
+  clerks: ClerkJob[];
+  resting: ClerkJob[];
+  invest: Money;
+  build: UpgradeId[];
+  upgrades: UpgradeId[];
+  adRun?: AdRun;
+}
+
+/** 進店後沒買到就走的客人（嫌貴沒進來的不算）。 */
+export function guestsLost(m: DayMetrics): number {
+  return Object.entries(m.lost).reduce((a, [k, v]) => a + (k === 'price_rejected' ? 0 : v), 0);
+}
+
+/** 那天上班的店員；舊日報只有一位的欄位。 */
+export function reportClerks(r: DayReport): ClerkJob[] {
+  return r.clerks ?? planClerks({ clerk: r.clerk, rescue: false });
 }
 
 const median = (xs: number[]): number => {
@@ -49,7 +65,7 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
   if (timeouts > 0) issues.push({ weight: timeouts * content.recipes.DR01.basePrice, title: `${timeouts} 位客人等太久走了`, detail: '試著先接單、同時開磨豆和奶泡，讓機器自己跑時去做別的事。' });
   if (retailOut > 0) issues.push({ weight: retailOut * content.recipes.RET02.basePrice, title: `貨架空了 ${retailOut} 次`, detail: '點倉庫拿貨，再點對應的貨架補上。' });
   if (m.lost.no_seat > 0) issues.push({ weight: m.lost.no_seat * content.recipes.DR01.basePrice, title: `${m.lost.no_seat} 位想內用的客人沒位子`, detail: '客人離開後要把桌上的髒杯收去洗，座位才會空出來。' });
-  if (m.lost.queue_full > 0) issues.push({ weight: m.lost.queue_full * content.recipes.DR01.basePrice, title: `隊伍滿了 ${m.lost.queue_full} 次`, detail: '收銀台前最多排 6 位，先接單能讓隊伍動起來。' });
+  if (m.lost.queue_full > 0) issues.push({ weight: m.lost.queue_full * content.recipes.DR01.basePrice, title: `隊伍滿了 ${m.lost.queue_full} 次`, detail: `收銀台前最多排 ${content.customers.queueCapacity} 位，先接單能讓隊伍動起來。` });
   if (r.summary.waste > 0) issues.push({ weight: r.summary.waste / scale, title: `全天浪費 ${r.summary.waste.toLocaleString('zh-TW')} 元`, detail: '放太久的濃縮、奶泡，收店時置物檯沒用完的，還有過期的鮮奶都算在這裡。' });
   issues.sort((a, b) => b.weight - a.weight);
   for (const i of issues.slice(0, 3)) diagnosis.push({ title: i.title, detail: i.detail });
@@ -79,7 +95,12 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
     waste: r.summary.waste,
     fixed: r.summary.fixed,
     wage: r.summary.wage,
-    ...(r.clerk ? { clerk: r.clerk } : {}),
+    clerks: r.clerks,
+    resting: r.resting,
+    invest: r.invest,
+    build: r.build,
+    upgrades: r.upgrades,
+    ...(r.adRun ? { adRun: r.adRun } : {}),
     profit: r.summary.profit,
     cashEnd: r.cashEnd,
     inventoryValue: r.inventoryValue,

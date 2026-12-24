@@ -4,6 +4,7 @@ import { GameClock } from '../../src/core/game_clock';
 import { DaySim, type Command } from '../../src/core/simulation';
 import { makeBot } from '../../src/dev/bot';
 import { createGame, type WorldHooks } from '../../src/presentation/world_scene';
+import { ALL_SHOPS } from '../../src/domain/shop';
 import { suggestNext } from '../../src/domain/hints';
 import { content, openingState } from '../helpers/fixtures';
 
@@ -13,7 +14,7 @@ describe('Phaser 畫面（node-canvas）', () => {
   it('可以啟動場景、跑營業並輸出截圖', async () => {
     const { state, plan } = openingState('render');
     state.tutorialDone = false;
-    const sim = new DaySim(content, state, plan, { tutorial: true });
+    let sim = new DaySim(content, state, plan, { tutorial: true });
     const parent = document.createElement('div');
     Object.defineProperty(parent, 'clientWidth', { value: 390 });
     Object.defineProperty(parent, 'clientHeight', { value: 480 });
@@ -22,8 +23,9 @@ describe('Phaser 畫面（node-canvas）', () => {
     window.addEventListener('error', (e) => errors.push(e.error ?? e.message));
     const cmds: Command[] = [];
     const clock = new GameClock();
+    let shop = sim.content;
     const hooks: WorldHooks = {
-      content,
+      getContent: () => shop,
       clock,
       getSim: () => sim,
       getView: () => (process.env.VIEW === 'top' ? 'top' : 'iso'),
@@ -56,11 +58,18 @@ describe('Phaser 畫面（node-canvas）', () => {
     const scene = game.scene.getScene('world') as unknown as {
       resolveTap: (s: DaySim, x: number, y: number) => Command | null;
       stationCenter: (id: string) => { x: number; y: number };
+      shop: unknown;
     };
-    const fresh = new DaySim(content, state, plan);
-    for (const id of Object.keys(content.map.stations)) {
-      const c = scene.stationCenter(id);
-      expect(scene.resolveTap(fresh, c.x, c.y), `${process.env.VIEW ?? 'iso'} ${id}`).toEqual({ type: 'INTERACT', target: id });
+    for (const ups of ALL_SHOPS) {
+      const st = { ...state, upgrades: ups.map((id) => ({ id, day: 0 })) };
+      const fresh = new DaySim(content, st, plan);
+      sim = fresh;
+      shop = fresh.content;
+      for (let t = 0; t < 40 && scene.shop !== shop; t++) await wait(50); // 等場景換成這間店
+      for (const id of Object.keys(shop.map.stations)) {
+        const c = scene.stationCenter(id);
+        expect(scene.resolveTap(fresh, c.x, c.y), `${process.env.VIEW ?? 'iso'} ${ups.join('+') || '原店'} ${id}`).toEqual({ type: 'INTERACT', target: id });
+      }
     }
     game.destroy(true);
   });

@@ -19,7 +19,7 @@ export function nextStep(sim: DaySim, opts: { prep: boolean }): StationId | null
 /** 本來要站著等機器或沒事做時，先替後面的單磨豆、打奶泡，放到置物檯。 */
 function prepAhead(sim: DaySim, wanted: StationId | null): StationId | null {
   if (sim.held || !sim.hold.some((h) => h === null)) return null;
-  const idle = !wanted || (['GRINDER', 'ESPRESSO', 'MILK'] as StationId[]).includes(wanted);
+  const idle = !wanted || sim.machines.includes(wanted);
   if (!idle || (wanted && sim.stations[wanted].phase === 'READY')) return null;
   const open = sim.orders.filter((o) => o.status === 'ACCEPTED');
   const cup = (o: (typeof open)[number]) => (o.cupSlot === null ? null : sim.cups[o.cupSlot]);
