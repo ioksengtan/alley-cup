@@ -1,5 +1,5 @@
 import type { Content } from './content';
-import { expectedCandidates, expectedDemandByProduct } from './customers';
+import { expectedCandidates, expectedDemandByProduct, rushExtraCandidates } from './customers';
 import { makeLot, qtyValidOn } from './inventory';
 import type { DayPlan, GameState, Money, StockId } from './types';
 
@@ -29,7 +29,7 @@ export interface Forecast {
 }
 
 export function forecast(content: Content, reputation: number, lattePrice: number): Forecast {
-  const n = expectedCandidates(content, reputation);
+  const n = expectedCandidates(content, reputation) + rushExtraCandidates(content, reputation);
   const demand = expectedDemandByProduct(content, reputation, lattePrice);
   const drinks = demand.DR01 + demand.DR02;
   // 外帶比例粗估：學生、阿伯部分內用，其餘外帶。
@@ -69,6 +69,23 @@ export function defaultPlan(content: Content, state: GameState): DayPlan {
   const clerk = state.lastPlan?.clerk;
   const keep = clerk && state.cash - purchaseCost(content, purchase) >= content.economy.fixedCostPerDay + content.staff[clerk].wage;
   return { day: state.day, lattePrice: price, purchase, rescue: false, ...(keep ? { clerk } : {}) };
+}
+
+/**
+ * 自動營業的明日計畫：拿鐵價和店員沿用玩家上次的選擇，貨照建議進。
+ * 錢不夠時先不請店員，再從零售、外帶杯、鮮奶、豆子依序少進，直到付得起；連固定費都不夠就保底開店。
+ */
+export function autoPlan(content: Content, state: GameState): DayPlan {
+  const plan = defaultPlan(content, state);
+  if (needsRescue(content, state)) {
+    const none = Object.fromEntries(STOCK_IDS.map((id) => [id, 0])) as Record<StockId, number>;
+    return { day: plan.day, lattePrice: plan.lattePrice, purchase: none, rescue: true };
+  }
+  if (!checkPlan(content, state, plan).ok) delete plan.clerk;
+  for (const id of ['COOKIE', 'BOTTLED_MILK', 'TAKEOUT_CUP', 'FRESH_MILK', 'BEAN'] as StockId[]) {
+    while (plan.purchase[id] > 0 && !checkPlan(content, state, plan).ok) plan.purchase[id]--;
+  }
+  return plan;
 }
 
 /** 今天要付的店員日薪；保底開店不能請人。 */

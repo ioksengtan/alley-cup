@@ -6,6 +6,11 @@ export interface Hint {
   text: string;
 }
 
+/** 店員現在有人在做的工作（停手和教學期間不算）；之後多請幾位也照這裡判斷。 */
+export function workingJobs(sim: DaySim): Set<ClerkJob> {
+  return new Set(sim.tutorial.active ? [] : sim.staff().filter((c) => !c.paused).map((c) => c.job));
+}
+
 /**
  * 依目前狀態建議下一步（教學提示與自動測試代理共用）。
  * 只讀狀態，不改任何東西。
@@ -22,7 +27,8 @@ export function suggestNext(sim: DaySim): Hint {
     });
 
   // 店員正在做的工作就不用提示店長去做
-  const covered = (job: ClerkJob) => sim.clerk?.job === job && !sim.clerk.paused && !sim.tutorial.active;
+  const jobs = workingJobs(sim);
+  const covered = (job: ClerkJob) => jobs.has(job);
   const holdFree = sim.hold.some((h) => h === null);
   const onHold = (kind: HoldKind) => sim.hold.some((_, i) => sim.holdItem(i)?.kind === kind);
   const serveFree = sim.cups.some((c) => c === null);
@@ -62,16 +68,16 @@ export function suggestNext(sim: DaySim): Hint {
   }
   if (sim.deliverableSlot() !== null) return { station: 'SERVE', text: '飲料好了！點出餐台（或等餐的客人）交餐' };
   if (st.ESPRESSO.phase === 'READY') return { station: 'ESPRESSO', text: '濃縮好了，拿起來（越快品質越好）' };
-  if (st.MILK.phase === 'READY' && cupNeeds('milk')) return { station: 'MILK', text: '奶泡好了，拿起來' };
+  if (st.MILK.phase === 'READY' && cupNeeds('milk') && !covered('STEAM')) return { station: 'MILK', text: '奶泡好了，拿起來' };
   if (
     (onHold('LATTE') && openOrders.some((o) => o.product === 'DR02' && o.cupSlot === null) && serveFree) ||
     (onHold('ESPRESSO') && cupNeeds('espresso') && (serveFree || cupWaiting('hasEspresso'))) ||
-    (onHold('MILK') && cupNeeds('milk') && (serveFree || cupWaiting('hasMilk')))
+    (onHold('MILK') && !covered('STEAM') && cupNeeds('milk') && (serveFree || cupWaiting('hasMilk')))
   ) {
     return { station: 'HOLD', text: '置物檯有做好的東西，拿去出餐' };
   }
-  if (onHold('GROUNDS') && st.ESPRESSO.phase === 'EMPTY' && cupNeeds('espresso')) return { station: 'HOLD', text: '置物檯有磨好的咖啡粉，拿去萃取' };
-  if (st.GRINDER.phase === 'READY' && st.ESPRESSO.phase === 'EMPTY') return { station: 'GRINDER', text: '咖啡粉磨好了，拿起來' };
+  if (onHold('GROUNDS') && !covered('GRIND') && st.ESPRESSO.phase === 'EMPTY' && cupNeeds('espresso')) return { station: 'HOLD', text: '置物檯有磨好的咖啡粉，拿去萃取' };
+  if (st.GRINDER.phase === 'READY' && st.ESPRESSO.phase === 'EMPTY' && !covered('GRIND')) return { station: 'GRINDER', text: '咖啡粉磨好了，拿起來' };
   if (sim.queue.length > 0 && sim.cashierState() !== 'pickup_full' && !covered('CASHIER')) {
     const c = sim.customer(sim.queue[0]!);
     const isRetail = c && (c.product === 'RET01' || c.product === 'RET02');

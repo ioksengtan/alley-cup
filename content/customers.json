@@ -64,7 +64,9 @@
     "B": 18,
     "min": 4,
     "cap": 24,
-    "spawnEndFraction": 0.9
+    "spawnEndFraction": 0.9,
+    "rushExtraPerStar": 2.5,
+    "rushExtraFrom": 1
   },
   "acceptance": {
     "base": 0.85,

@@ -69,7 +69,11 @@ button:disabled { opacity: .45; cursor: default; }
 #banner .step { font-size: 14px; opacity: .8; white-space: nowrap; }
 #banner .txt { flex: 1; }
 #banner button { min-height: 44px; background: transparent; color: #fff8ee; border-color: #fff8ee88; font-size: 14px; padding: 0 8px; }
-#toasts { position: absolute; left: 0; right: 0; bottom: 8px; display: grid; justify-items: center; gap: 4px; pointer-events: none; }
+#btn-auto { position: absolute; left: 8px; bottom: 8px; min-height: 44px; padding: 2px 12px; font-size: 14px; line-height: 1.2; text-align: left; background: #fffaf2e6; border-color: var(--line); }
+#btn-auto[aria-pressed="true"] { background: var(--ok); color: #fff8ee; border-color: var(--ok); }
+#btn-auto.manual { background: #8a5a14; border-color: #8a5a14; }
+#btn-auto small { display: block; font-size: 14px; font-weight: 600; }
+#toasts { position: absolute; left: 0; right: 0; bottom: 64px; display: grid; justify-items: center; gap: 4px; pointer-events: none; }
 .toast { background: #342c26e6; color: #fff8ee; border-radius: 999px; padding: 5px 14px; font-size: 14px; font-weight: 600; max-width: 92%; animation: rise 2.4s forwards; }
 .toast.warn { background: #8a5a14ee; } .toast.bad { background: #8e3328ee; } .toast.good { background: #2f6650ee; }
 @keyframes rise { 0% { opacity: 0; transform: translateY(6px); } 8% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
@@ -131,6 +135,10 @@ button:disabled { opacity: .45; cursor: default; }
 .err { color: var(--bad); font-weight: 700; }
 .note { background: #fff1d6; border: 2px solid #e8c98f; border-radius: 12px; padding: 8px 12px; font-size: 14px; }
 .kbd { display: inline-block; border: 1px solid var(--ink2); border-radius: 5px; padding: 0 5px; font-size: 14px; margin: 0 1px; }
+.count { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 700; }
+.count button { min-height: 44px; flex: none; }
+.days { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.days th, .days td { text-align: right; padding: 3px 0; font-size: 14px; } .days th:first-child, .days td:first-child { text-align: left; }
 ul.help { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 
 @media (min-width: 900px) and (min-height: 600px) {

@@ -6,6 +6,7 @@ import {
   pacePhase,
   expectedCandidates,
   generateCandidates,
+  rushExtraCandidates,
   segmentById,
   type Candidate,
 } from '../domain/customers';
@@ -321,7 +322,9 @@ export class DaySim {
     }
 
     const count = plan.rescue ? e.rescue.customers : expectedCandidates(content, opening.reputation);
-    this.candidates = generateCandidates(content, this.seed, count, e.serviceSec);
+    // 保底開店固定 4 位客人，不加尖峰客
+    const rushExtra = plan.rescue ? 0 : rushExtraCandidates(content, opening.reputation);
+    this.candidates = generateCandidates(content, this.seed, count, e.serviceSec, rushExtra);
 
     // 開店前把貨架補到容量（從倉庫拿）。
     for (const r of ['RET01', 'RET02'] as RetailId[]) {
@@ -1162,10 +1165,61 @@ export class DaySim {
 
   // ───────────── 店員 ─────────────
 
+  /** 今天上班的店員（目前最多一位）。 */
+  staff(): Clerk[] {
+    return this.clerk ? [this.clerk] : [];
+  }
+
+  /** 店長手上的飲料材料現在有沒有地方放：出餐台收得下，或置物檯有位置。 */
+  canPlaceHeld(): boolean {
+    const held = this.held;
+    if (!held) return true;
+    if (this.hold.some((h) => h === null)) return true;
+    if (held.kind === 'GROUNDS') return this.stations.ESPRESSO.phase === 'EMPTY';
+    const part = servePart(held.kind);
+    return part !== null && typeof this.findCupTarget(part) === 'number';
+  }
+
   /** 店員現在該去哪個站點；沒事回傳 null。 */
   private clerkGoal(): StationId | null {
+    return this.clerkTask()?.target ?? null;
+  }
+
+  private clerkTask(): { target: StationId; slot?: number } | null {
     const c = this.clerk;
     if (!c) return null;
+    const fetch = this.clerkFetchSlot(c);
+    if (fetch !== null) return { target: 'HOLD', slot: fetch };
+    const target = this.clerkStation(c);
+    return target ? { target } : null;
+  }
+
+  /** 磨豆、打奶泡：機器或杯子空出來時，把置物檯上備好的那份拿過去。 */
+  private clerkFetchSlot(c: Clerk): number | null {
+    if (c.heldItemId || c.paused || !this.patienceRunning) return null;
+    const kind = c.job === 'GRIND' ? 'GROUNDS' : c.job === 'STEAM' ? 'MILK' : null;
+    if (!kind || !(kind === 'GROUNDS' ? this.espressoWantsGrounds() : this.milkCanGoToCup())) return null;
+    const i = this.hold.findIndex((_, k) => this.holdItem(k)?.kind === kind);
+    return i < 0 ? null : i;
+  }
+
+  /** 義式機空著、有單缺濃縮，而且店長沒有正拿著粉要放。 */
+  private espressoWantsGrounds(): boolean {
+    if (this.stations.ESPRESSO.phase !== 'EMPTY' || this.held?.kind === 'GROUNDS') return false;
+    return this.ordersNeeding('espresso') - this.lattesCovering() > this.inFlight(['ESPRESSO']);
+  }
+
+  /** 出餐台有拿鐵等奶泡，或還有兩格以上的空位可以先放（留一格給店長）。 */
+  private milkCanGoToCup(): boolean {
+    const t = this.findCupTarget('milk');
+    if (typeof t !== 'number') return false;
+    if (t >= 0) return true;
+    if (this.cups.filter((x) => x === null).length < 2) return false;
+    const o = this.nextCupOrder('milk');
+    return o.service === 'TAKEOUT' ? this.stock('TAKEOUT_CUP') > 0 : this.cleanCups > 0;
+  }
+
+  private clerkStation(c: Clerk): StationId | null {
     const held = this.heldBy(c);
     // 手上有東西就先放好，停手前也一樣
     if (held) {
@@ -1174,6 +1228,8 @@ export class DaySim {
         const shelf = SHELF_OF[held.product!];
         return this.shelf[held.product!] < (this.content.stations[shelf].capacity ?? 3) ? shelf : 'STORAGE';
       }
+      if (held.kind === 'GROUNDS' && this.espressoWantsGrounds()) return 'ESPRESSO';
+      if (held.kind === 'MILK' && this.milkCanGoToCup()) return 'SERVE';
       return 'HOLD';
     }
     if (c.paused || !this.patienceRunning) return null;
@@ -1213,7 +1269,7 @@ export class DaySim {
         const a = c.action;
         c.action = null;
         this.completeAction(c, a);
-        if (a.kind === 'CASHIER' || a.kind === 'DROP_DIRTY' || a.kind === 'RESTOCK' || a.kind === 'PUT_HOLD') {
+        if (a.kind === 'CASHIER' || a.kind === 'DROP_DIRTY' || a.kind === 'RESTOCK' || a.kind === 'PUT_HOLD' || a.kind === 'START_EXTRACT' || a.kind === 'SERVE_MILK') {
           c.tasksDone++;
           this.metrics.clerkTasks = c.tasksDone;
         }
@@ -1224,12 +1280,13 @@ export class DaySim {
       this.walk(c, [c.cell]);
       return;
     }
-    const target = this.clerkGoal();
+    const task = this.clerkTask();
+    const target = task?.target ?? null;
     const goals = target ? this.content.map.stations[target].access : [this.content.map.standbyCells[c.paused ? 'PAUSED' : c.job]];
     c.waiting = false;
     if (this.walk(c, goals) !== 'arrived' || !target) return;
     this.face(c, target);
-    c.waiting = this.tryStartAction(c, { target, waitedTicks: 0 }) !== 'started';
+    c.waiting = this.tryStartAction(c, { target, waitedTicks: 0, ...(task!.slot === undefined ? {} : { slot: task!.slot }) }) !== 'started';
   }
 
   private newItem(kind: ItemKind, cost: Money, extra: Partial<Item> = {}): Item {
@@ -1484,6 +1541,13 @@ export class DaySim {
     return -1 - free; // 負數代表要在 free 槽開新杯
   }
 
+  /** 下一張要開新杯的單：耐心最少的先。呼叫前先用 findCupTarget 確認有。 */
+  private nextCupOrder(part: 'espresso' | 'milk' | 'latte'): Order {
+    return this.openDrinkOrders()
+      .filter((o) => (part === 'espresso' || o.product === 'DR02') && o.cupSlot === null)
+      .sort((x, y) => this.patienceOf(x) - this.patienceOf(y) || x.seq - y.seq)[0]!;
+  }
+
   private patienceOf(o: Order): number {
     return this.customer(o.customerId)?.patienceLeft ?? 0;
   }
@@ -1518,7 +1582,7 @@ export class DaySim {
         if (!held || held.kind !== 'GROUNDS' || st.phase !== 'EMPTY') return;
         held.kind = 'ESPRESSO';
         p.heldItemId = null;
-        this.startStation(st, held.id, (spec.durationSec ?? 1) / this.speedOf(p));
+        this.startStation(st, held.id, spec.durationSec ?? 1); // 萃取是機器自己跑，誰放粉都一樣久
         return;
       }
       case 'PICKUP': {
@@ -1544,9 +1608,7 @@ export class DaySim {
         let slot = t;
         if (t < 0) {
           slot = -1 - t;
-          const order = this.openDrinkOrders()
-            .filter((o) => (part === 'espresso' || o.product === 'DR02') && o.cupSlot === null)
-            .sort((x, y) => this.patienceOf(x) - this.patienceOf(y) || x.seq - y.seq)[0]!;
+          const order = this.nextCupOrder(part);
           let containerCost = 0;
           if (order.service === 'TAKEOUT') {
             const used = consumeFEFO(this.game.lots, 'TAKEOUT_CUP', 1);

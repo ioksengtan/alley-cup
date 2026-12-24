@@ -7,7 +7,7 @@ import { version } from '../package.json';
  * 例：程式 0.5.x 仍屬於里程碑 V0.1（P0），不是 GDD 的 V0.5。
  */
 export const MILESTONE = 'V0.1（P0）';
-/** 依使用者 2026-12-23 的要求提前做的項目；里程碑仍以 GDD 第 16 章的範圍計算。 */
-export const EARLY_FEATURES = '置物檯、店員、內外場分區、人員碰撞';
+/** 依使用者 2026-12-23、24 的要求提前做的項目；里程碑仍以 GDD 第 16 章的範圍計算。 */
+export const EARLY_FEATURES = '置物檯、店員、內外場分區、人員碰撞、自動營業';
 export const CODE_VERSION: string = version;
 export const VERSION_LABEL = `開發里程碑 ${MILESTONE}・程式版本 ${CODE_VERSION}・提前加入：${EARLY_FEATURES}`;

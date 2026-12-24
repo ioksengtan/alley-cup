@@ -60,6 +60,21 @@ describe('店員一天只做一種工作（GDD 9.2）', () => {
     }
   });
 
+  it('磨豆：義式機空著就直接放粉；打奶泡：有拿鐵單就直接送到出餐台。店長只要拿濃縮', () => {
+    const grind = withClerk('GRIND', [cand('A')]);
+    runUntil(grind, (s) => s.queue.length > 0, 2000);
+    grind.enqueue({ type: 'INTERACT', target: 'CASHIER' });
+    runUntil(grind, (s) => s.stations.ESPRESSO.phase === 'READY', 2000);
+    expect(grind.stations.ESPRESSO.phase).toBe('READY');
+    expect(grind.hold.every((h) => h === null)).toBe(true);
+
+    const steam = withClerk('STEAM', [cand('L', { product: 'DR02' })]);
+    runUntil(steam, (s) => s.queue.length > 0, 2000);
+    steam.enqueue({ type: 'INTERACT', target: 'CASHIER' });
+    runUntil(steam, (s) => s.cups.some((c) => c?.hasMilk), 2000);
+    expect(steam.cups.filter((c) => c?.hasMilk)).toHaveLength(1);
+  });
+
   it('「讓我接手」：店員停手去旁邊，店長可以自己收銀；日薪照付', () => {
     const sim = withClerk('CASHIER', [cand('A')]);
     sim.enqueue({ type: 'CLERK_PAUSE', paused: true });
@@ -117,10 +132,11 @@ describe('薪水與客流（GDD 17.2）', () => {
     }
   });
 
-  it('客人少的日子請收銀不划算；客人越多，請人越接近或超過回本', () => {
-    const gain = (reputation: number) => {
+  it('17.2：開局口碑起，請收銀或磨豆比不請多賺；客人最少時不划算', () => {
+    const gain = (job: ClerkJob, reputation: number) => {
       let sum = 0;
-      for (let i = 0; i < 20; i++) {
+      const n = 30;
+      for (let i = 0; i < n; i++) {
         const profit = (job?: ClerkJob) => {
           const { state, plan } = openingState(`pay${i}`, (p) => {
             for (const id of ['BEAN', 'FRESH_MILK', 'TAKEOUT_CUP'] as const) p.purchase[id] = 24;
@@ -131,15 +147,16 @@ describe('薪水與客流（GDD 17.2）', () => {
           sim.runUntilDone(20000, makeBot({ prep: true }));
           return sim.report!.profit;
         };
-        sum += profit('CASHIER') - profit();
+        sum += profit(job) - profit();
       }
-      return sum / 20;
+      return sum / n;
     };
-    const quiet = gain(1);
-    const busy = gain(5);
-    expect(quiet).toBeLessThan(0);
-    expect(busy).toBeGreaterThan(quiet);
-  }, 20000);
+    for (const job of ['CASHIER', 'GRIND'] as const) {
+      expect(gain(job, 1)).toBeLessThan(-20);
+      expect(gain(job, 3)).toBeGreaterThan(5);
+      expect(gain(job, 5)).toBeGreaterThan(25);
+    }
+  }, 30000);
 });
 
 describe('薪水與計畫', () => {

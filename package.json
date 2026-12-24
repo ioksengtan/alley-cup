@@ -1,7 +1,7 @@
 {
   "name": "alley-cup",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "《巷口一杯》P0 三天灰盒可玩原型",
   "type": "module",
   "scripts": {

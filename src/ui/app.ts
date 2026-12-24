@@ -1,9 +1,10 @@
+import { Autopilot, RESUME_SEC } from '../core/autopilot';
 import { GameClock, TICKS_PER_SEC } from '../core/game_clock';
 import { GameSession } from '../core/session';
 import { DaySim as DaySimClass, HOLD_NAME, type Command, type DaySim } from '../core/simulation';
 import type { Content } from '../domain/content';
 import { acceptanceProbability } from '../domain/customers';
-import { applyRestockChoice, checkPlan, clampPrice, forecast, priceBounds, purchaseCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase, wageOf } from '../domain/daily_plan';
+import { applyRestockChoice, autoPlan, checkPlan, clampPrice, forecast, priceBounds, purchaseCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase, wageOf } from '../domain/daily_plan';
 import { suggestNext } from '../domain/hints';
 import { qtyValidOn } from '../domain/inventory';
 import { reportStats } from '../domain/report';
@@ -16,6 +17,12 @@ import { Sfx } from './sfx';
 import { VERSION_LABEL } from '../version';
 
 const SOUND_KEY = 'alley-cup.sound';
+const AUTO_KEY = 'alley-cup.auto';
+/** 自動營業時，結算頁和計畫頁停留幾秒；碰一下畫面就停住。 */
+const AUTO_REPORT_SEC = 15;
+const AUTO_PLAN_SEC = 10;
+/** 原型的最後一天：自動營業跑到這天結算會停下來等玩家決定。 */
+const LAST_DAY = 3;
 
 const VIEW_KEY = 'alley-cup.view';
 const VIEW_NAME: Record<ViewMode, string> = { iso: '斜俯視', top: '正俯視' };
@@ -71,6 +78,9 @@ export class App {
   private eventCursor = 0;
   private lastPace = '';
   private helpersKey = '';
+  private autopilot = new Autopilot();
+  private countdown: ReturnType<typeof setInterval> | null = null;
+  private wakeLock: { release(): Promise<void> } | null = null;
 
   constructor(
     private readonly content: Content,
@@ -91,6 +101,11 @@ export class App {
       this.sfx.muted = store.get(SOUND_KEY) === 'off';
     } catch {
       /* 預設開聲音 */
+    }
+    try {
+      this.autopilot.on = store.get(AUTO_KEY) === 'on';
+    } catch {
+      /* 預設關 */
     }
     const res = GameSession.resume(content, store, opts.seed);
     this.session = res.session;
@@ -116,6 +131,8 @@ export class App {
   private command(cmd: Command): void {
     const sim = this.sim;
     if (!sim || this.clock.isPaused) return;
+    // 叫店員停手、跳過教學不算接手
+    if (cmd.type !== 'CLERK_PAUSE' && cmd.type !== 'SKIP_TUTORIAL') this.autopilot.takeOver(sim);
     sim.enqueue(cmd);
   }
 
@@ -148,7 +165,96 @@ export class App {
     };
   }
 
+  // ───────── 自動營業 ─────────
+
+  private setAuto(on: boolean): void {
+    this.autopilot.on = on;
+    this.autopilot.reset();
+    try {
+      this.store.set(AUTO_KEY, on ? 'on' : 'off');
+    } catch {
+      /* 偏好存不了就只在這次有效 */
+    }
+    this.renderAuto();
+    void this.keepAwake();
+  }
+
+  private renderAuto(): void {
+    const b = $('btn-auto');
+    const { on } = this.autopilot;
+    const sim = this.sim;
+    const left = sim ? Math.ceil(this.autopilot.resumeIn(sim)) : 0;
+    const html = !on ? '自動營業：關' : left > 0 ? `你接手中<small>停手 ${left} 秒後接回</small>` : '自動營業中<small>點畫面就換你做</small>';
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', on ? '自動營業開著，按一下關掉' : '打開自動營業');
+    b.classList.toggle('manual', on && left > 0);
+    if (b.innerHTML !== html) b.innerHTML = html;
+  }
+
+  /** 自動營業時請瀏覽器別讓螢幕自動變暗；不支援或被拒絕就照平常。 */
+  private async keepAwake(): Promise<void> {
+    try {
+      const want = this.autopilot.on && this.session.stage !== 'PLAN' && !document.hidden;
+      if (!want) {
+        await this.wakeLock?.release();
+        this.wakeLock = null;
+        return;
+      }
+      const api = (navigator as { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock;
+      if (api) this.wakeLock = await api.request('screen');
+    } catch {
+      this.wakeLock = null;
+    }
+  }
+
+  private autoToggleHtml(prefix: string): string {
+    return `<button id="${prefix}-auto" aria-pressed="${this.autopilot.on}">${this.autopilot.on ? '自動營業：開（點一下關掉）' : '自動營業：關（點一下打開）'}</button>`;
+  }
+
+  private bindAutoToggle(prefix: string): void {
+    const b = document.getElementById(`${prefix}-auto`);
+    if (!b) return;
+    b.onclick = () => {
+      this.setAuto(!this.autopilot.on);
+      b.outerHTML = this.autoToggleHtml(prefix);
+      this.bindAutoToggle(prefix);
+    };
+  }
+
+  /** 結算頁、計畫頁的倒數；碰畫面、按鍵或切到背景都會停住。 */
+  private startCountdown(sec: number, what: string, go: () => void): void {
+    this.stopCountdown();
+    const box = document.createElement('div');
+    box.className = 'note wide';
+    box.id = 'auto-count';
+    this.overlay.querySelector('.sheet h2')?.after(box);
+    let left = sec;
+    const draw = () => (box.innerHTML = `<div class="count"><span>自動營業：${left} 秒後${what}</span><button id="auto-stop">先停住</button></div>`);
+    draw();
+    this.countdown = setInterval(() => {
+      if (document.hidden) return;
+      left--;
+      if (left > 0) return void draw();
+      this.stopCountdown();
+      go();
+    }, 1000);
+  }
+
+  private stopCountdown(note?: string): void {
+    if (this.countdown === null) return;
+    clearInterval(this.countdown);
+    this.countdown = null;
+    const box = document.getElementById('auto-count');
+    if (box && note) box.textContent = note;
+  }
+
   private bindControls(): void {
+    $('btn-auto').addEventListener('click', () => this.setAuto(!this.autopilot.on));
+    const hold = () => this.stopCountdown('自動倒數停住了，看完再按下面的按鈕繼續。');
+    // 用 capture：先停住目前的倒數，再讓按鈕打開下一頁（下一頁會重新倒數）
+    this.overlay.addEventListener('pointerdown', hold, true);
+    this.overlay.addEventListener('click', hold, true);
+    window.addEventListener('keydown', hold);
     // iOS 要在使用者手勢裡才能啟用網頁音訊
     for (const ev of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(ev, () => this.sfx.unlock(), { passive: true });
     $('btn-pause').addEventListener('click', () => this.pause());
@@ -185,6 +291,7 @@ export class App {
     // 切到背景或失焦就暫停
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.pause();
+      else void this.keepAwake();
     });
     window.addEventListener('blur', () => this.pause());
   }
@@ -202,6 +309,7 @@ export class App {
         <p class="muted">時間、客人耐心和機台都停住了。</p>
         <div class="cta">
           <button class="primary" id="p-resume">繼續</button>
+          ${this.autoToggleHtml('p')}
           ${this.viewToggleHtml('p')}
           ${this.soundToggleHtml('p')}
           <button id="p-help">操作說明</button>
@@ -213,6 +321,7 @@ export class App {
     $('p-resume').onclick = () => this.resume();
     this.bindViewToggle('p');
     this.bindSoundToggle('p');
+    this.bindAutoToggle('p');
     $('p-menu').onclick = () => {
       $('p-extra').innerHTML = `<div class="card"><p>今天還沒結算，回主選單後再繼續會從今天開店前重來。</p><div class="cta" style="margin-top:10px"><button id="p-menu-yes" class="primary">回主選單</button></div></div>`;
       $('p-menu-yes').onclick = () => {
@@ -280,12 +389,17 @@ export class App {
       const dir = DIRS[this.heldDir];
       if (dir && !p.action && p.path.length === 0) sim.enqueue({ type: 'STEP', dir });
     }
+    if (!this.clock.isPaused) {
+      const cmd = this.autopilot.update(sim);
+      if (cmd) sim.enqueue(cmd);
+    }
     for (const f of sim.drainFeedback()) this.toast(f.text, f.kind);
     this.playEvents(sim);
     if (sim.phase === 'DONE' && !this.reportShown) {
       this.reportShown = true;
       const report = this.session.commitDay();
       this.showReport(report);
+      this.autoAfterReport(report);
       return;
     }
     const now = performance.now();
@@ -396,6 +510,7 @@ export class App {
     ($('btn-cancel') as HTMLButtonElement).disabled = p.tasks.length === 0;
 
     this.renderHelpers(sim);
+    this.renderAuto();
 
     // 教學提示
     const banner = $('banner');
@@ -475,6 +590,7 @@ export class App {
   // ───────── 畫面 ─────────
 
   private show(html: string): void {
+    this.stopCountdown();
     this.overlay.className = '';
     this.overlay.hidden = false;
     this.overlay.innerHTML = html;
@@ -500,7 +616,8 @@ export class App {
           <button id="t-help">操作說明</button>
         </div>
         ${this.viewToggleHtml('t')}
-        <div class="cta">${this.soundToggleHtml('t')}</div>
+        <div class="cta">${this.autoToggleHtml('t')}${this.soundToggleHtml('t')}</div>
+        <p class="muted">自動營業會替你接單、做咖啡、補貨、洗杯，也會照建議進貨、自動開隔天。店員和拿鐵價格沿用你上次的選擇。</p>
         <div id="t-extra"></div>
       </div>`);
     $('t-continue')?.addEventListener('click', () => this.afterTitle());
@@ -512,6 +629,7 @@ export class App {
     $('t-help').addEventListener('click', () => ($('t-extra').innerHTML = helpHtml()));
     this.bindViewToggle('t');
     this.bindSoundToggle('t');
+    this.bindAutoToggle('t');
   }
 
   private afterTitle(): void {
@@ -526,6 +644,26 @@ export class App {
     this.showPlan();
   }
 
+  /** 自動營業：結算停一下就準備隔天；第三天是原型的終點，停下來等玩家決定。 */
+  private autoAfterReport(r: DayReport): void {
+    if (!this.autopilot.on || r.day === LAST_DAY) return;
+    this.startCountdown(AUTO_REPORT_SEC, `準備 Day ${r.day + 1}`, () => {
+      this.session.goToPlan();
+      this.showPlan();
+    });
+  }
+
+  /** 最近幾天的成績，沒盯著看也能回頭查。 */
+  private recentDaysHtml(): string {
+    const days = Object.values(this.session.state.reports)
+      .sort((a, b) => a.day - b.day)
+      .slice(-7);
+    if (days.length < 2) return '';
+    return `<div class="card wide"><h3>最近幾天</h3><table class="days"><tr><th>日</th><th>營業額</th><th>利潤</th><th>星等</th><th>等太久離開</th></tr>
+      ${days.map((d) => `<tr><td>Day ${d.day}</td><td>${money(d.revenue)}</td><td class="${d.profit >= 0 ? 'pos' : 'neg'}">${money(d.profit)}</td><td>${d.scoreToday?.toFixed(1) ?? '—'}</td><td>${d.metrics.lost.queue_timeout + d.metrics.lost.order_timeout}</td></tr>`).join('')}
+    </table></div>`;
+  }
+
   private showReport(r: DayReport): void {
     const st = reportStats(r);
     const m = r.metrics;
@@ -536,11 +674,11 @@ export class App {
       .map((k) => `${{ GRINDER: '磨豆', ESPRESSO: '義式', MILK: '奶泡', WASH: '洗杯' }[k]} ${st.utilization[k] ?? 0}%`)
       .join('・');
     const lost = m.lost;
-    const done3 = r.day === 3;
+    const done3 = r.day === LAST_DAY;
     this.show(`
       <div class="sheet two">
         <h2 class="wide">Day ${r.day} 結算</h2>
-        ${done3 ? '<div class="note wide">三天原型跑完了！可以繼續經營 Day 4，或重玩今天換個做法比較看看。</div>' : ''}
+        ${done3 ? `<div class="note wide">三天原型跑完了！可以繼續經營 Day 4，或重玩今天換個做法比較看看。${this.autopilot.on ? '自動營業先停在這裡，按下一步就會接著跑。' : ''}</div>` : ''}
         <div class="card big3 wide">
           <div><b>${money(r.revenue)}</b><span>營業額</span></div>
           <div><b class="${r.profit >= 0 ? 'pos' : 'neg'}">${r.profit >= 0 ? '+' : ''}${money(r.profit)}</b><span>利潤</span></div>
@@ -551,6 +689,7 @@ export class App {
           <p>累積口碑 ${repTxt} <span class="${up >= 0 ? 'pos' : 'neg'}">${up >= 0 ? '▲' : '▼'}</span>　完成 ${m.delivered} 杯咖啡、${m.retailSold} 件零售</p>
           <p class="muted">口碑影響明天的來客數。</p>
         </div>
+        ${this.recentDaysHtml()}
         <div class="card">
           <h3>最需要改善</h3>
           ${r.diagnosis.map((d) => `<div class="diag"><b>${esc(d.title)}</b><p class="muted">${esc(d.detail)}</p></div>`).join('')}
@@ -615,11 +754,13 @@ export class App {
   private showPlan(): void {
     const s = this.session;
     const state = s.state;
-    const plan: DayPlan = structuredClone(s.draft);
+    const auto = this.autopilot.on;
+    const plan: DayPlan = auto ? autoPlan(this.content, s.state) : structuredClone(s.draft);
     plan.day = state.day;
     const content = this.content;
     const isFirst = state.day === 1 && state.lots.length === 0;
-    let autoRestock = true;
+    // 自動營業的計畫可能因為錢不夠而少進，第一次畫不要再補回建議量
+    let autoRestock = !auto || checkPlan(this.content, state, s.draft).ok;
     const latteBase = content.recipes.DR02.basePrice;
     const mins = content.economy.dayMinutes;
     const suggested = () => suggestPurchase(content, state, plan.lattePrice);
@@ -689,7 +830,7 @@ export class App {
               <button data-job="" aria-pressed="${!plan.clerk}" ${plan.rescue ? 'disabled' : ''}>不請<small>$0</small></button>
               ${JOBS.map((j) => `<button data-job="${j}" aria-pressed="${plan.clerk === j}" ${plan.rescue ? 'disabled' : ''}>${content.staff[j].name}<small>$${content.staff[j].wage}</small></button>`).join('')}
             </div>
-            <p class="muted">${plan.rescue ? '保底開店不能請店員。' : plan.clerk ? `${content.staff[plan.clerk].desc}整天只做這件事。時薪 ${money(content.staff[plan.clerk].hourlyWage)}，一天算 ${mins} 分鐘，收店時付 ${money(content.staff[plan.clerk].wage)}。` : `一個營業日是尖峰的 ${mins} 分鐘，薪水照時薪 ${money(content.staff.CASHIER.hourlyWage)} 換算。請人能讓客人少等、口碑變好，但不一定賺更多；客人越多越接近划算。`}</p>
+            <p class="muted">${plan.rescue ? '保底開店不能請店員。' : plan.clerk ? `${content.staff[plan.clerk].desc}整天只做這件事。時薪 ${money(content.staff[plan.clerk].hourlyWage)}，一天算 ${mins} 分鐘，收店時付 ${money(content.staff[plan.clerk].wage)}。` : `一個營業日是尖峰的 ${mins} 分鐘，薪水照時薪 ${money(content.staff.CASHIER.hourlyWage)} 換算。客人多的時候，收銀和磨豆比較容易賺回薪水；客人少就不一定。`}</p>
           </div>
           <div class="card rows">
             <div><span>現金</span><span>${money(state.cash)}</span></div>
@@ -734,9 +875,9 @@ export class App {
           render();
         }),
       );
-      const auto = document.getElementById('pl-auto') as HTMLInputElement | null;
-      if (auto) auto.onchange = () => {
-        autoRestock = auto.checked;
+      const restock = document.getElementById('pl-auto') as HTMLInputElement | null;
+      if (restock) restock.onchange = () => {
+        autoRestock = restock.checked;
         render();
       };
       const resc = document.getElementById('pl-rescue') as HTMLInputElement | null;
@@ -762,6 +903,13 @@ export class App {
       };
     };
     render();
+    if (auto) {
+      this.startCountdown(AUTO_PLAN_SEC, '照這份計畫開店', () => {
+        const res = s.confirmPlan(plan);
+        if (res.ok) this.enterService(false);
+        else render();
+      });
+    }
   }
 
   private enterService(resumedMidDay: boolean): void {
@@ -771,6 +919,10 @@ export class App {
     this.eventCursor = 0;
     this.lastPace = '';
     this.helpersKey = '';
+    this.stopCountdown();
+    this.autopilot.reset();
+    this.renderAuto();
+    void this.keepAwake();
     $('helpers').innerHTML = '';
     this.clock.resume();
     $('toasts').innerHTML = '';
@@ -788,6 +940,7 @@ function helpHtml(): string {
     <li>機器啟動後會自己跑，可以先去做別的事。好了要盡快拿，放太久會扣品質或報廢。</li>
     <li><b>置物檯</b>：可以先放做好的咖啡粉、濃縮、奶泡，最多 3 樣。拿著奶泡點濃縮那格（或反過來）會合成一杯拿鐵。放太久會扣品質，濃縮 45 秒、奶泡 35 秒報廢，收店沒用完也算浪費。</li>
     <li><b>店員</b>：開店前在計畫頁選一種工作，薪水照時薪算。營業中可以按「讓我接手」請他先停手。</li>
+    <li><b>自動營業</b>：點畫面左下的「自動營業」就會自己接單、做咖啡、補貨、洗杯，打烊後照建議進貨再開隔天。你一點畫面就換你做，停手 ${RESUME_SEC} 秒後它會接回來，手上的東西不會不見。切到別的畫面一樣會暫停。</li>
     <li><b>內場與外場</b>：檯面隔開，客人只在外場。店長和店員從左邊的出入口進出，去補貨、收桌子。</li>
     <li>人和人不能互相穿過，前面有人會等一下或繞路。</li>
     <li><b>收銀</b>：點收銀台或排隊的客人來接單、結帳。</li>

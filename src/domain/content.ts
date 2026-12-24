@@ -18,7 +18,7 @@ import type {
   StockSpec,
 } from './types';
 
-export const CONTENT_VERSION = 'tw-prices-2026-12-24';
+export const CONTENT_VERSION = 'rush-crowd-2026-12-24';
 
 /** 區域：內場、內外場出入口、補貨區只有店長和店員能走；外場大家都能走；檯面不能走。 */
 export type Zone = 'WALL' | 'INNER' | 'GATE' | 'APRON' | 'FRONT' | 'COUNTER';
@@ -58,7 +58,15 @@ export interface Content {
   segments: SegmentSpec[];
   staff: Record<ClerkJob, ClerkSpec>;
   customers: {
-    demand: { B: number; min: number; cap: number; spawnEndFraction: number };
+    demand: {
+      B: number;
+      min: number;
+      cap: number;
+      spawnEndFraction: number;
+      /** 尖峰加客：每多一星口碑多幾位、從幾星開始算。 */
+      rushExtraPerStar: number;
+      rushExtraFrom: number;
+    };
     acceptance: { base: number; min: number; max: number };
     queueCapacity: number;
     shelfWaitSec: number;

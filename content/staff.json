@@ -2,6 +2,6 @@
   { "id": "CASHIER", "name": "收銀", "hourlyWage": 205, "speed": 1.0, "desc": "站在收銀台，依排隊順序接單、結帳。" },
   { "id": "CLEAN", "name": "洗杯", "hourlyWage": 205, "speed": 0.9, "desc": "客人離桌後收髒杯、拿去洗，座位才會空出來。" },
   { "id": "RESTOCK", "name": "補貨", "hourlyWage": 205, "speed": 1.0, "desc": "貨架剩 1 件以下，就從倉庫搬貨補上。" },
-  { "id": "GRIND", "name": "磨豆", "hourlyWage": 205, "speed": 0.85, "desc": "看有幾杯咖啡要做，先磨好豆子放到置物檯。" },
-  { "id": "STEAM", "name": "打奶泡", "hourlyWage": 205, "speed": 0.85, "desc": "看有幾杯拿鐵要做，先打好奶泡放到置物檯。" }
+  { "id": "GRIND", "name": "磨豆", "hourlyWage": 205, "speed": 0.85, "desc": "磨好豆子，義式機空著就放進去，沒空就先放置物檯。" },
+  { "id": "STEAM", "name": "打奶泡", "hourlyWage": 205, "speed": 0.85, "desc": "打好奶泡，有拿鐵單就送到出餐台，沒有就先放置物檯。" }
 ]
