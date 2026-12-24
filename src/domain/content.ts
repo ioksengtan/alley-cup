@@ -18,7 +18,7 @@ import type {
   StockSpec,
 } from './types';
 
-export const CONTENT_VERSION = 'rush-crowd-2026-12-24';
+export const CONTENT_VERSION = 'full-day-2026-12-24';
 
 /** 區域：內場、內外場出入口、補貨區只有店長和店員能走；外場大家都能走；檯面不能走。 */
 export type Zone = 'WALL' | 'INNER' | 'GATE' | 'APRON' | 'FRONT' | 'COUNTER';
@@ -78,8 +78,12 @@ export interface Content {
   economy: {
     /** 物價版本：存檔的版本不同就換算。 */
     priceBasis: string;
-    /** 一個營業日代表實際幾分鐘；固定費和店員薪水都照這段時間攤。 */
-    dayMinutes: number;
+    /** 一個營業日：玩家看到的 playedMinutes 分鐘，代表開店 openHours 小時的一整天。 */
+    day: { playedMinutes: number; openHours: number; openDaysPerMonth: number };
+    /** 整天是眼前的幾倍（由 day 算出）。營收、成本、浪費都乘這個數。 */
+    dayScale: number;
+    /** 每月的店租、水電、雜支，攤到每個營業日。 */
+    monthlyFixed: Record<string, number>;
     startingCash: number;
     startingReputation: number;
     fixedCostPerDay: number;
@@ -134,6 +138,15 @@ export function loadContent(raw = {
   map: mapJson as unknown,
   staff: staffJson as unknown,
 }): Content {
+  const e = raw.economy as Omit<Content['economy'], 'dayScale' | 'fixedCostPerDay'>;
+  for (const k of ['playedMinutes', 'openHours', 'openDaysPerMonth'] as const) if (!(e.day?.[k] > 0)) fail('economy.json', `day.${k}`, '需大於 0');
+  const dayScale = (e.day.openHours * 60) / e.day.playedMinutes;
+  if (!Number.isInteger(dayScale)) fail('economy.json', 'day', '營業時數要是眼前分鐘數的整數倍');
+  const economy: Content['economy'] = {
+    ...e,
+    dayScale,
+    fixedCostPerDay: Math.round(Object.values(e.monthlyFixed).reduce((a, b) => a + b, 0) / e.day.openDaysPerMonth),
+  };
   const recipes = {} as Record<ProductId, RecipeSpec>;
   for (const r of raw.recipes as RecipeSpec[]) {
     if (!isNonNegInt(r.basePrice)) fail('recipes.json', `${r.id}.basePrice`, '需為非負整數');
@@ -144,9 +157,9 @@ export function loadContent(raw = {
   }
   const stock = {} as Record<StockId, StockSpec>;
   for (const s of raw.stock as StockSpec[]) {
-    if (!isNonNegInt(s.unitCost)) fail('stock.json', `${s.id}.unitCost`, '需為非負整數');
+    if (!isNonNegInt(s.portionCost)) fail('stock.json', `${s.id}.portionCost`, '需為非負整數');
     if (!isNonNegInt(s.initialPurchase)) fail('stock.json', `${s.id}.initialPurchase`, '需為非負整數');
-    stock[s.id] = s;
+    stock[s.id] = { ...s, unitCost: s.portionCost * dayScale };
   }
   for (const r of Object.values(recipes)) {
     for (const ing of r.ingredients ?? []) {
@@ -169,7 +182,7 @@ export function loadContent(raw = {
   for (const s of raw.staff as ClerkSpec[]) {
     if (!isNonNegInt(s.hourlyWage)) fail('staff.json', `${s.id}.hourlyWage`, '需為非負整數');
     if (!(s.speed > 0)) fail('staff.json', `${s.id}.speed`, '需大於 0');
-    staff[s.id] = { ...s, wage: Math.ceil((s.hourlyWage * (raw.economy as Content['economy']).dayMinutes) / 60) };
+    staff[s.id] = { ...s, wage: s.hourlyWage * economy.day.openHours };
   }
 
   const c = raw.customers as Content['customers'] & { segments: SegmentSpec[] };
@@ -268,7 +281,7 @@ export function loadContent(raw = {
       walkSpeed: c.walkSpeed,
       pacing,
     },
-    economy: raw.economy as Content['economy'],
+    economy,
     map,
   };
 }

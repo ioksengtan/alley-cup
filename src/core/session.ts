@@ -56,7 +56,7 @@ export class GameSession {
       return { session: s, resumed: false, note };
     }
     const { save, changed } = migratePrices(content, res.save);
-    const priceNote = changed ? `金額改成台灣物價，這份存檔的現金和拿鐵售價已照比例換算（現金 $${save.state.cash}）。` : '';
+    const priceNote = changed ? `金額改成整天結算（台灣物價），這份存檔的現金已照比例換算成 $${save.state.cash.toLocaleString('zh-TW')}。` : '';
     s.lastPlayed = save.lastPlayed;
     s.state = save.state;
     if (save.stage === 'OPENING' && save.plan && save.lastPlayed) {

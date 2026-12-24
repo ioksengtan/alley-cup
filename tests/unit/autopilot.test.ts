@@ -138,10 +138,10 @@ describe('自動營業的隔天計畫', () => {
     const s = new GameSession(content, new MemoryStore(), 'plan');
     s.state.day = 2;
     s.state.lastPlan = { day: 1, lattePrice: 95, purchase: { BEAN: 0, FRESH_MILK: 0, BOTTLED_MILK: 0, COOKIE: 0, TAKEOUT_CUP: 0 }, rescue: false, clerk: 'GRIND' };
-    s.state.lots = [makeLot('B', 'BEAN', 5, 12, 1, 30)];
+    s.state.lots = [makeLot('B', 'BEAN', 5, 240, 1, 30)];
     const rich = autoPlan(content, s.state);
     expect(rich).toMatchObject({ clerk: 'GRIND', lattePrice: 95, rescue: false });
-    for (let cash = 0; cash <= 700; cash += 7) {
+    for (let cash = 0; cash <= 14000; cash += 140) {
       s.state.cash = cash;
       const p = autoPlan(content, s.state);
       expect(checkPlan(content, s.state, p).ok).toBe(true);
@@ -151,7 +151,7 @@ describe('自動營業的隔天計畫', () => {
   });
 
   it('從快沒錢開始連跑 6 天也不會卡住或變負的', () => {
-    for (const cash of [0, 60, 85, 200]) {
+    for (const cash of [0, 1200, 1700, 4000]) {
       const s = new GameSession(content, new MemoryStore(), `poor${cash}`);
       s.state.tutorialDone = true;
       s.state.cash = cash;

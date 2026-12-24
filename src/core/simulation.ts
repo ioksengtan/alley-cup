@@ -465,7 +465,7 @@ export class DaySim {
 
   /** 營業中的即時收入（未扣成本），給 HUD 顯示。 */
   get liveRevenue(): Money {
-    return this.ledger.sum('SALE') + this.ledger.sum('TIP');
+    return (this.ledger.sum('SALE') + this.ledger.sum('TIP')) / this.content.economy.dayScale;
   }
 
   stock(id: StockId): number {
@@ -945,7 +945,7 @@ export class DaySim {
       this.reservedRetail[r] = Math.max(0, this.reservedRetail[r] - 1);
       c.holdingRetail = false;
       const eventId = `sale:${this.day}:${c.id}`;
-      this.ledger.record(eventId, 'SALE', recipe.basePrice, { orderId: c.id });
+      this.ledger.record(eventId, 'SALE', this.fullDay(recipe.basePrice), { orderId: c.id });
       this.ledger.record(`cogs:${this.day}:${c.id}`, 'COGS', used.cost, { orderId: c.id });
       this.metrics.retailSold++;
       this.metrics.successWaitTicks.push(c.waitTicks);
@@ -1859,8 +1859,8 @@ export class DaySim {
     const remaining = clamp(c.patienceLeft / c.patienceMax, 0, 1);
     const e = this.content.economy;
     const tip = Math.max(0, Math.round(order.price * e.tipRate * remaining * (q / 100)));
-    this.ledger.record(saleId, 'SALE', order.price, { orderId: order.id });
-    if (tip > 0) this.ledger.record(`tip:${this.day}:${order.id}`, 'TIP', tip, { orderId: order.id });
+    this.ledger.record(saleId, 'SALE', this.fullDay(order.price), { orderId: order.id });
+    if (tip > 0) this.ledger.record(`tip:${this.day}:${order.id}`, 'TIP', this.fullDay(tip), { orderId: order.id });
     this.ledger.record(`cogs:${this.day}:${order.id}`, 'COGS', cup.cost, { orderId: order.id });
     order.status = 'DELIVERED';
     this.metrics.delivered++;
@@ -2111,6 +2111,11 @@ export class DaySim {
   }
 
   // ───────────── 工具 ─────────────
+
+  /** 整天結算：眼前收的一筆，代表全天 dayScale 筆。成本在庫存批次的進價裡已經放大過。 */
+  private fullDay(amount: Money): Money {
+    return amount * this.content.economy.dayScale;
+  }
 
   private say(text: string, kind: Feedback['kind']): void {
     this.feedback.push({ tick: this.tick, text, kind });

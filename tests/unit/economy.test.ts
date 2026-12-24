@@ -4,7 +4,7 @@ import { consumeFEFO, expireLots, inventoryValue, makeLot, stockQty } from '../.
 import { Ledger, summarize } from '../../src/domain/ledger';
 import { newGameState } from '../../src/core/session';
 import type { InventoryLot, StockId } from '../../src/domain/types';
-import { content, playDayWithBot } from '../helpers/fixtures';
+import { content, DAY, playDayWithBot } from '../helpers/fixtures';
 
 /** 照 GDD 6.3 的情境走一遍：美式 5、拿鐵 5（其中 4 杯外帶）、瓶奶 2、餅乾 1，沒有報廢。 */
 function workedExample(lots: InventoryLot[], cash: number, price: { a: number; l: number; m: number; c: number }, tips: number, fixed: number) {
@@ -47,23 +47,25 @@ describe('P0-03 經濟對帳（6.3 Day 1 算例）', () => {
     expect(workedExample(lots, 996, { a: 45, l: 65, m: 35, c: 25 }, 30, 100)).toEqual({ revenue: 675, cogs: 208, profit: 367, cash: 1571, inventory: 296 });
   });
 
-  it('台灣物價版：同樣的銷量，營業額 804、COGS 304、利潤 420、現金 1968、庫存 452', () => {
+  it('台灣物價整天結算：同樣的銷量，營業額 16080、COGS 6080、利潤 8462、現金 39422、庫存 9040', () => {
     const s0 = newGameState(content, 'econ');
     const plan = defaultPlan(content, s0);
-    expect(purchaseCost(content, plan.purchase)).toBe(756);
+    expect(DAY).toBe(20); // 眼前 30 分鐘代表開店 10 小時
+    expect(content.economy.fixedCostPerDay).toBe(1538); // 每月 40,000 ÷ 26 天
+    expect(purchaseCost(content, plan.purchase)).toBe(15120);
     const applied = applyPlan(content, s0, plan);
     if (!applied.ok) throw new Error(applied.reason);
     const st = applied.state;
-    expect(st.cash).toBe(1244);
+    expect(st.cash).toBe(24880);
     const p = content.recipes;
     const res = workedExample(
       st.lots,
       st.cash,
-      { a: p.DR01.basePrice, l: p.DR02.basePrice, m: p.RET01.basePrice, c: p.RET02.basePrice },
+      { a: p.DR01.basePrice * DAY, l: p.DR02.basePrice * DAY, m: p.RET01.basePrice * DAY, c: p.RET02.basePrice * DAY },
       0, // 台灣沒有給小費的習慣
       content.economy.fixedCostPerDay,
     );
-    expect(res).toEqual({ revenue: 804, cogs: 304, profit: 420, cash: 1968, inventory: 452 });
+    expect(res).toEqual({ revenue: 16080, cogs: 6080, profit: 8462, cash: 39422, inventory: 9040 });
     expect(res.cash + res.inventory - content.economy.startingCash).toBe(res.profit);
   });
 
@@ -93,6 +95,11 @@ describe('P0-03 經濟對帳（6.3 Day 1 算例）', () => {
       expect(before - r.cogs - r.waste).toBe(inventoryValue(sim.result!.lots));
       expect(r.cashEnd).toBe(r.cashStart + r.revenue - r.fixed);
       expect(r.profit).toBe(r.revenue - r.cogs - r.waste - r.fixed);
+      // 眼前收的錢 × 倍率 = 全天營業額
+      const seen = sim.orders.filter((o) => o.status === 'DELIVERED').reduce((a, o) => a + o.price, 0);
+      const retail = sim.events.filter((e) => e.type === 'retail_sold').reduce((a, e) => a + (e.price as number), 0);
+      expect(r.revenue).toBe((seen + retail) * DAY);
+      expect(sim.liveRevenue).toBe(seen + retail);
       for (const lot of sim.result!.lots) expect(lot.qty).toBeGreaterThan(0);
     }
   });

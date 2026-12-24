@@ -1,7 +1,7 @@
 [
-  { "id": "BEAN", "name": "咖啡豆", "unitCost": 12, "shelfLifeDays": 30, "initialPurchase": 20, "storageCap": 60, "plannable": true },
-  { "id": "FRESH_MILK", "name": "鮮奶", "unitCost": 18, "shelfLifeDays": 2, "initialPurchase": 10, "storageCap": 24, "plannable": true },
-  { "id": "BOTTLED_MILK", "name": "瓶裝牛奶", "unitCost": 28, "shelfLifeDays": 3, "initialPurchase": 6, "storageCap": 18, "plannable": false },
-  { "id": "COOKIE", "name": "餅乾", "unitCost": 18, "shelfLifeDays": 10, "initialPurchase": 6, "storageCap": 24, "plannable": false },
-  { "id": "TAKEOUT_CUP", "name": "外帶杯", "unitCost": 5, "shelfLifeDays": null, "initialPurchase": 12, "storageCap": 60, "plannable": false }
+  { "id": "BEAN", "name": "咖啡豆", "portionCost": 12, "shelfLifeDays": 30, "initialPurchase": 20, "storageCap": 60, "plannable": true },
+  { "id": "FRESH_MILK", "name": "鮮奶", "portionCost": 18, "shelfLifeDays": 2, "initialPurchase": 10, "storageCap": 24, "plannable": true },
+  { "id": "BOTTLED_MILK", "name": "瓶裝牛奶", "portionCost": 28, "shelfLifeDays": 3, "initialPurchase": 6, "storageCap": 18, "plannable": false },
+  { "id": "COOKIE", "name": "餅乾", "portionCost": 18, "shelfLifeDays": 10, "initialPurchase": 6, "storageCap": 24, "plannable": false },
+  { "id": "TAKEOUT_CUP", "name": "外帶杯", "portionCost": 5, "shelfLifeDays": null, "initialPurchase": 12, "storageCap": 60, "plannable": false }
 ]

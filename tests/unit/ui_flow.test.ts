@@ -63,6 +63,7 @@ describe('介面流程（jsdom，Phaser 以假物件代替）', () => {
     expect(document.getElementById('banner')!.textContent).toContain('教學');
     playDay();
     expect(document.getElementById('overlay')!.textContent).toContain('Day 1 結算');
+    expect(document.getElementById('overlay')!.textContent).toMatch(/眼前賣給 \d+ 位客人、收 \$[\d,]+，代表全天約 \d+ 位/);
     for (let d = 2; d <= 3; d++) {
       click('r-next');
       expect(document.getElementById('overlay')!.textContent).toContain(`Day ${d} 開店計畫`);

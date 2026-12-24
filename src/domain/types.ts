@@ -70,6 +70,9 @@ export interface RecipeSpec {
 export interface StockSpec {
   id: StockId;
   name: string;
+  /** 每一份的進價。 */
+  portionCost: Money;
+  /** 眼前的一份代表全天 dayScale 份；這是那一批的進價，庫存與帳本都用它。 */
   unitCost: Money;
   shelfLifeDays: number | null;
   initialPurchase: number;
@@ -180,6 +183,8 @@ export interface DayMetrics {
 }
 
 export interface DayReport {
+  /** 金額是眼前營業的幾倍（整天結算）；0.6.0 以前的日報沒有，代表沒有放大。 */
+  dayScale?: number;
   day: number;
   seed: string;
   rescue: boolean;

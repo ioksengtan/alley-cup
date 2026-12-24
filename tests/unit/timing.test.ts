@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GameClock, secToTicks, TICK_MS } from '../../src/core/game_clock';
 import { DaySim } from '../../src/core/simulation';
-import { cand, content, openingState, runUntil } from '../helpers/fixtures';
+import { DAY, cand, content, openingState, runUntil } from '../helpers/fixtures';
 
 function sim1(cands = [cand('A')]) {
   const { state, plan } = openingState('timing');
@@ -53,7 +53,7 @@ describe('P0-06 耐心與機台', () => {
     const ready = sim.tick;
     runUntil(sim, (s) => s.stations.ESPRESSO.phase === 'WASTE', 1000);
     expect(sim.tick - ready).toBe(secToTicks(10));
-    expect(sim.ledger.sum('WASTE')).toBe(12);
+    expect(sim.ledger.sum('WASTE')).toBe(12 * DAY);
     runUntil(sim, (s) => s.stations.ESPRESSO.phase === 'EMPTY', 200);
     expect(sim.stations.ESPRESSO.phase).toBe('EMPTY');
   });

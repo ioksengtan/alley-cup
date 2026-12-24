@@ -5,7 +5,7 @@ import { makeBot } from '../../src/dev/bot';
 import { checkPlan, defaultPlan } from '../../src/domain/daily_plan';
 import type { ClerkJob } from '../../src/domain/types';
 import { MemoryStore } from '../../src/persistence/save_store';
-import { cand, content, newSession, openingState, runUntil } from '../helpers/fixtures';
+import { DAY, cand, content, newSession, openingState, runUntil } from '../helpers/fixtures';
 
 function withClerk(job: ClerkJob, cands: ReturnType<typeof cand>[] = []) {
   const { state, plan } = openingState('clerk', (p) => (p.clerk = job));
@@ -85,7 +85,7 @@ describe('店員一天只做一種工作（GDD 9.2）', () => {
     runUntil(sim, (s) => s.orders.length === 1, 600);
     expect(sim.orders).toHaveLength(1);
     sim.runUntilDone();
-    expect(sim.report!.wage).toBe(103);
+    expect(sim.report!.wage).toBe(2050);
   });
 
   it('教學期間店員先不動手', () => {
@@ -125,10 +125,10 @@ describe('店員一天只做一種工作（GDD 9.2）', () => {
 });
 
 describe('薪水與客流（GDD 17.2）', () => {
-  it('時薪不低於最低工資 205 元；薪水是時薪乘上營業日代表的分鐘數', () => {
+  it('時薪不低於最低工資 205 元；薪水是時薪乘上開店時數', () => {
     for (const s of Object.values(content.staff)) {
       expect(s.hourlyWage).toBeGreaterThanOrEqual(205);
-      expect(s.wage).toBe(Math.ceil((s.hourlyWage * content.economy.dayMinutes) / 60));
+      expect(s.wage).toBe(s.hourlyWage * content.economy.day.openHours);
     }
   });
 
@@ -152,9 +152,9 @@ describe('薪水與客流（GDD 17.2）', () => {
       return sum / n;
     };
     for (const job of ['CASHIER', 'GRIND'] as const) {
-      expect(gain(job, 1)).toBeLessThan(-20);
-      expect(gain(job, 3)).toBeGreaterThan(5);
-      expect(gain(job, 5)).toBeGreaterThan(25);
+      expect(gain(job, 1)).toBeLessThan(-20 * DAY);
+      expect(gain(job, 3)).toBeGreaterThan(5 * DAY);
+      expect(gain(job, 5)).toBeGreaterThan(25 * DAY);
     }
   }, 30000);
 });
@@ -166,15 +166,15 @@ describe('薪水與計畫', () => {
     expect(s.confirmPlan(s.draft).ok).toBe(true);
     s.sim!.runUntilDone(20000, makeBot());
     const r = s.commitDay();
-    expect(r.wage).toBe(103); // 時薪 205 × 30 分鐘，不足 1 元進位
-    expect(r.profit).toBe(r.revenue - r.cogs - r.waste - r.fixed - 103);
-    expect(r.cashEnd).toBe(r.cashStart + r.revenue - r.fixed - 103);
+    expect(r.wage).toBe(2050); // 時薪 205 × 開店 10 小時
+    expect(r.profit).toBe(r.revenue - r.cogs - r.waste - r.fixed - 2050);
+    expect(r.cashEnd).toBe(r.cashStart + r.revenue - r.fixed - 2050);
     expect(s.draft.clerk).toBe('RESTOCK'); // 隔天沿用，計畫頁可改
   });
 
   it('現金要留得下固定費加日薪；保底開店不能請人', () => {
     const { state } = openingState('cash');
-    state.cash = 150;
+    state.cash = 3000;
     const plan = { ...defaultPlan(content, state), purchase: { BEAN: 0, FRESH_MILK: 0, BOTTLED_MILK: 0, COOKIE: 0, TAKEOUT_CUP: 0 } };
     expect(checkPlan(content, state, plan).ok).toBe(true);
     const res = checkPlan(content, state, { ...plan, clerk: 'CASHIER' });

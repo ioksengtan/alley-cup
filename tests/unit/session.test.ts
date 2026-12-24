@@ -140,11 +140,11 @@ describe('舊存檔換成台灣物價', () => {
     const { checksum: _sum, ...env } = old;
     writeSave(store, env);
     const first = GameSession.resume(content, store, 'x');
-    expect(first.note).toContain('台灣物價');
-    expect(first.session.state.cash).toBe(1600);
+    expect(first.note).toContain('整天結算');
+    expect(first.session.state.cash).toBe(32000);
     expect(first.session.state.lattePrice).toBe(115); // 95/65 × 80 = 116.9 → 5 元一階
-    expect(first.session.state.lots.map((l) => l.unitCost)).toEqual([12, 0]);
-    expect(first.session.lastPlayed!.prePlan.cash).toBe(1600);
+    expect(first.session.state.lots.map((l) => l.unitCost)).toEqual([240, 0]);
+    expect(first.session.lastPlayed!.prePlan.cash).toBe(32000);
     // 玩一天後存檔已是新版，再讀不換算
     first.session.confirmPlan(first.session.draft);
     playToday(first.session);
@@ -152,5 +152,25 @@ describe('舊存檔換成台灣物價', () => {
     const again = GameSession.resume(content, store, 'x');
     expect(again.session.state.cash).toBe(cash);
     expect(again.note).toBeNull();
+  });
+
+  it('只算 30 分鐘的台灣物價存檔：現金乘 20、拿鐵售價不動', () => {
+    const store = new MemoryStore();
+    const s = newSession('half', store);
+    s.confirmPlan(s.draft);
+    playToday(s);
+    const saved = readSave(store);
+    if (!saved.ok) throw new Error('no save');
+    const old = structuredClone(saved.save);
+    old.state.priceBasis = 'TW-2026-12';
+    old.state.cash = 1244;
+    old.state.lattePrice = 95;
+    old.state.lots = [makeLot('X', 'FRESH_MILK', 3, 18, 1, 5)];
+    const { checksum: _sum, ...env } = old;
+    writeSave(store, env);
+    const { session, note } = GameSession.resume(content, store, 'x');
+    expect(note).toContain('24,880');
+    expect(session.state).toMatchObject({ cash: 24880, lattePrice: 95 });
+    expect(session.state.lots[0]!.unitCost).toBe(360);
   });
 });

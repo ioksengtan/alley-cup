@@ -39,6 +39,8 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
   const avgQ = m.qualityCount ? m.qualitySum / m.qualityCount : 0;
   const walkRatio = m.effectiveTicks ? m.walkTicks / m.effectiveTicks : 0;
 
+  const scale = content.economy.dayScale;
+
   // 診斷：依損失大小排序，最多三條，每條都指向一個明天能改的決定。
   const issues: { weight: number; title: string; detail: string }[] = [];
   if (milkOut > 0) issues.push({ weight: milkOut * content.recipes.DR02.basePrice, title: `拿鐵缺料 ${milkOut} 次`, detail: '鮮奶不夠。明天可以多進一些鮮奶（只放 2 天，別一次買太多）。' });
@@ -48,7 +50,7 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
   if (retailOut > 0) issues.push({ weight: retailOut * content.recipes.RET02.basePrice, title: `貨架空了 ${retailOut} 次`, detail: '點倉庫拿貨，再點對應的貨架補上。' });
   if (m.lost.no_seat > 0) issues.push({ weight: m.lost.no_seat * content.recipes.DR01.basePrice, title: `${m.lost.no_seat} 位想內用的客人沒位子`, detail: '客人離開後要把桌上的髒杯收去洗，座位才會空出來。' });
   if (m.lost.queue_full > 0) issues.push({ weight: m.lost.queue_full * content.recipes.DR01.basePrice, title: `隊伍滿了 ${m.lost.queue_full} 次`, detail: '收銀台前最多排 6 位，先接單能讓隊伍動起來。' });
-  if (r.summary.waste > 0) issues.push({ weight: r.summary.waste, title: `浪費 ${r.summary.waste} 元`, detail: '放太久的濃縮、奶泡，收店時置物檯沒用完的，還有過期的鮮奶都算在這裡。' });
+  if (r.summary.waste > 0) issues.push({ weight: r.summary.waste / scale, title: `全天浪費 ${r.summary.waste.toLocaleString('zh-TW')} 元`, detail: '放太久的濃縮、奶泡，收店時置物檯沒用完的，還有過期的鮮奶都算在這裡。' });
   issues.sort((a, b) => b.weight - a.weight);
   for (const i of issues.slice(0, 3)) diagnosis.push({ title: i.title, detail: i.detail });
   if (diagnosis.length === 0) diagnosis.push({ title: '今天很順！', detail: '沒有明顯問題。明天可以試試調高拿鐵價格，看客人買不買單。' });
@@ -65,6 +67,7 @@ export function buildReport(content: Content, r: ReportInput): DayReport {
 
   return {
     day: r.day,
+    dayScale: scale,
     seed: r.seed,
     rescue: r.rescue,
     lattePrice: r.lattePrice,

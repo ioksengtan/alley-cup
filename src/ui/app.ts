@@ -449,8 +449,10 @@ export class App {
       ? `${phaseLabel[sim.phase]} ${sim.phase === 'TUTORIAL' ? '' : mmss(sim.secondsLeft)}`.trim()
       : `${mmss(sim.secondsLeft)} ${sim.pace.name}`;
     t.classList.toggle('urgent', (sim.phase === 'SERVICE' && (sim.secondsLeft <= 30 || sim.pace.id === 'RUSH')) || sim.phase === 'CLOSE');
-    $('st-money').textContent = `收入 ${money(sim.liveRevenue)}`;
-    $('st-rep').textContent = `口碑 ★${sim.opening.reputation.toFixed(1)}`;
+    $('st-money').textContent = `眼前 ${money(sim.liveRevenue)}`;
+    $('st-money').title = '眼前這段時間的收入，打烊時換算成全天';
+    $('st-rep').title = '口碑';
+    $('st-rep').textContent = `★${sim.opening.reputation.toFixed(1)}`;
 
     const stock: [string, number, number][] = [
       ['豆', sim.stock('BEAN'), 3],
@@ -605,7 +607,7 @@ export class App {
       <div class="sheet">
         <h1>巷口一杯</h1>
         <p>阿嬤的雜貨店改成了巷口咖啡站。營業 180 秒做美式、拿鐵，補貨架、收銀、洗杯；打烊後決定明天進多少貨、拿鐵賣多少錢。</p>
-        <p class="muted">一個營業日是尖峰的 ${this.content.economy.dayMinutes} 分鐘，價格、成本和時薪比照台灣 2026 年底的行情。</p>
+        <p class="muted">你看到的 ${this.content.economy.day.playedMinutes} 分鐘，代表開店 ${this.content.economy.day.openHours} 小時的一整天；打烊時營收和成本都乘 ${this.content.economy.dayScale}。價格、成本和時薪比照台灣 2026 年底的行情。</p>
         <p class="muted">P0 灰盒原型：圖形都是暫代方塊，重點是手感和三天的經營因果。</p>
         <p class="muted">${VERSION_LABEL}</p>
         ${this.notice ? `<div class="note">${esc(this.notice)}</div>` : ''}
@@ -655,11 +657,13 @@ export class App {
 
   /** 最近幾天的成績，沒盯著看也能回頭查。 */
   private recentDaysHtml(): string {
+    // 舊版日報的金額只算 30 分鐘，不放在一起比
     const days = Object.values(this.session.state.reports)
+      .filter((d) => d.dayScale === this.content.economy.dayScale)
       .sort((a, b) => a.day - b.day)
       .slice(-7);
     if (days.length < 2) return '';
-    return `<div class="card wide"><h3>最近幾天</h3><table class="days"><tr><th>日</th><th>營業額</th><th>利潤</th><th>星等</th><th>等太久離開</th></tr>
+    return `<div class="card wide"><h3>最近幾天（全天金額）</h3><table class="days"><tr><th>日</th><th>營業額</th><th>利潤</th><th>星等</th><th>等太久離開</th></tr>
       ${days.map((d) => `<tr><td>Day ${d.day}</td><td>${money(d.revenue)}</td><td class="${d.profit >= 0 ? 'pos' : 'neg'}">${money(d.profit)}</td><td>${d.scoreToday?.toFixed(1) ?? '—'}</td><td>${d.metrics.lost.queue_timeout + d.metrics.lost.order_timeout}</td></tr>`).join('')}
     </table></div>`;
   }
@@ -669,7 +673,9 @@ export class App {
     const m = r.metrics;
     const up = r.reputationAfter - r.reputationBefore;
     const repTxt = `${r.reputationBefore.toFixed(1)} → ${r.reputationAfter.toFixed(1)}`;
-    const expired = r.expired.map((e) => `${this.content.stock[e.stockId].name} ${e.qty}`).join('、');
+    const scale = r.dayScale ?? 1;
+    const served = m.delivered + m.retailSold;
+    const expired = r.expired.map((e) => `${this.content.stock[e.stockId].name} ${(e.qty * scale).toLocaleString('zh-TW')} 份`).join('、');
     const util = (['GRINDER', 'ESPRESSO', 'MILK', 'WASH'] as const)
       .map((k) => `${{ GRINDER: '磨豆', ESPRESSO: '義式', MILK: '奶泡', WASH: '洗杯' }[k]} ${st.utilization[k] ?? 0}%`)
       .join('・');
@@ -679,14 +685,15 @@ export class App {
       <div class="sheet two">
         <h2 class="wide">Day ${r.day} 結算</h2>
         ${done3 ? `<div class="note wide">三天原型跑完了！可以繼續經營 Day 4，或重玩今天換個做法比較看看。${this.autopilot.on ? '自動營業先停在這裡，按下一步就會接著跑。' : ''}</div>` : ''}
+        ${scale > 1 ? `<p class="wide">眼前賣給 ${served} 位客人、收 ${money(r.revenue / scale)}，代表全天約 <b>${(served * scale).toLocaleString('zh-TW')}</b> 位。下面的金額都是全天（眼前 × ${scale}）。</p>` : ''}
         <div class="card big3 wide">
-          <div><b>${money(r.revenue)}</b><span>營業額</span></div>
-          <div><b class="${r.profit >= 0 ? 'pos' : 'neg'}">${r.profit >= 0 ? '+' : ''}${money(r.profit)}</b><span>利潤</span></div>
+          <div><b>${money(r.revenue)}</b><span>全天營業額</span></div>
+          <div><b class="${r.profit >= 0 ? 'pos' : 'neg'}">${r.profit >= 0 ? '+' : ''}${money(r.profit)}</b><span>全天利潤</span></div>
           <div><b>${money(r.cashEnd)}</b><span>現金</span></div>
         </div>
         <div class="card">
           <h3>今日星等 <span class="stars">${r.scoreToday === null ? '—' : stars(r.scoreToday)}</span> ${r.scoreToday?.toFixed(1) ?? ''}</h3>
-          <p>累積口碑 ${repTxt} <span class="${up >= 0 ? 'pos' : 'neg'}">${up >= 0 ? '▲' : '▼'}</span>　完成 ${m.delivered} 杯咖啡、${m.retailSold} 件零售</p>
+          <p>累積口碑 ${repTxt} <span class="${up >= 0 ? 'pos' : 'neg'}">${up >= 0 ? '▲' : '▼'}</span>　眼前完成 ${m.delivered} 杯咖啡、${m.retailSold} 件零售</p>
           <p class="muted">口碑影響明天的來客數。</p>
         </div>
         ${this.recentDaysHtml()}
@@ -699,18 +706,18 @@ export class App {
           ${r.reviews.map((rv) => `<div class="review"><span class="stars">${stars(rv.stars)}</span><span>「${esc(rv.text)}」</span><span class="muted">— ${esc(rv.segmentName)}</span></div>`).join('')}
         </div>
         <div class="card rows">
-          <h3>帳目</h3>
+          <h3>帳目（全天）</h3>
           <div><span>品項收入</span><span>${money(r.itemRevenue)}</span></div>
           ${r.tips > 0 ? `<div><span>小費</span><span>${money(r.tips)}</span></div>` : ''}
           <div><span>原料成本（已售）</span><span>−${money(r.cogs)}</span></div>
           <div><span>浪費（報廢、過期）</span><span>−${money(r.waste)}</span></div>
-          <div><span>固定費（店租、水電）</span><span>−${money(r.fixed)}</span></div>
+          <div><span>固定費（店租、水電、雜支）</span><span>−${money(r.fixed)}</span></div>
           ${r.clerk ? `<div><span>店員薪水（${this.content.staff[r.clerk].name}）</span><span>−${money(r.wage ?? 0)}</span></div>` : ''}
           <div><b>利潤</b><b>${money(r.profit)}</b></div>
           <p class="muted">進貨花的錢在採購時就從現金扣了，所以不會在利潤裡再扣一次。${expired ? `今天過期：${esc(expired)}。` : ''}</p>
         </div>
         <div class="card rows">
-          <h3>營業診斷</h3>
+          <h3>營業診斷（眼前 ${this.content.economy.day.playedMinutes} 分鐘）</h3>
           <div><span>來店候選客</span><span>${m.candidates}</span></div>
           <div><span>嫌貴沒進來</span><span>${lost.price_rejected}</span></div>
           <div><span>缺貨</span><span>${lost.out_of_stock + lost.shelf_empty}</span></div>
@@ -762,7 +769,8 @@ export class App {
     // 自動營業的計畫可能因為錢不夠而少進，第一次畫不要再補回建議量
     let autoRestock = !auto || checkPlan(this.content, state, s.draft).ok;
     const latteBase = content.recipes.DR02.basePrice;
-    const mins = content.economy.dayMinutes;
+    const { dayScale: scale, day: hours } = content.economy;
+    const full = (n: number) => (n * scale).toLocaleString('zh-TW');
     const suggested = () => suggestPurchase(content, state, plan.lattePrice);
     const others = RESTOCK_IDS;
 
@@ -786,32 +794,33 @@ export class App {
         const have = qtyValidOn(state.lots, id, state.day);
         const expiringTomorrow = state.lots.filter((l) => l.stockId === id && l.expiryDay === state.day).reduce((a, l) => a + l.qty, 0);
         return `<div class="stepper">
-          <div class="name"><b>${spec.name}</b><span>在庫 ${have}${expiringTomorrow ? `（${expiringTomorrow} 份今天收店後到期）` : ''}・預估用 ${Math.round(f.consumption[id])}・建議 +${sug[id]}・每份 ${spec.unitCost} 元${spec.shelfLifeDays ? `・保存 ${spec.shelfLifeDays} 天` : ''}</span></div>
-          <button data-dec="${id}" aria-label="${spec.name}少一份">−</button>
-          <span class="val" aria-live="polite">+${plan.purchase[id]}</span>
-          <button data-inc="${id}" aria-label="${spec.name}多一份">＋</button>
+          <div class="name"><b>${spec.name}</b><span>在庫 ${full(have)} 份${expiringTomorrow ? `（${full(expiringTomorrow)} 份今天收店後到期）` : ''}・預估用 ${full(Math.round(f.consumption[id]))}・建議 +${full(sug[id])}・每份 ${spec.portionCost} 元${spec.shelfLifeDays ? `・保存 ${spec.shelfLifeDays} 天` : ''}</span></div>
+          <button data-dec="${id}" aria-label="${spec.name}少 ${scale} 份">−</button>
+          <span class="val" aria-live="polite">+${full(plan.purchase[id])}</span>
+          <button data-inc="${id}" aria-label="${spec.name}多 ${scale} 份">＋</button>
         </div>`;
       };
-      const prev = s.lastReport && s.lastReport.day === state.day - 1 ? s.lastReport : null;
+      const prev = s.lastReport && s.lastReport.day === state.day - 1 && s.lastReport.dayScale === scale ? s.lastReport : null;
       this.show(`
         <div class="sheet two">
           <h2 class="wide">Day ${state.day} 開店計畫</h2>
-          ${prev ? `<p class="muted wide">昨天：營業額 ${money(prev.revenue)}・利潤 ${money(prev.profit)}・${prev.diagnosis[0] ? esc(prev.diagnosis[0].title) : ''}</p>` : ''}
+          ${prev ? `<p class="muted wide">昨天全天：營業額 ${money(prev.revenue)}・利潤 ${money(prev.profit)}・${prev.diagnosis[0] ? esc(prev.diagnosis[0].title) : ''}</p>` : ''}
           ${isFirst ? '<div class="note wide">第一次開店，已經照預設方案幫你備好貨。豆子和鮮奶可以自己改。</div>' : ''}
           <div class="card">
             <h3>明日預報</h3>
-            <p>預計 <b>${f.low}–${f.high}</b> 位客人點單（口碑 ★${state.reputation.toFixed(1)}）。實際會受價格和排隊影響。</p>
+            <p>全天約 <b>${full(f.low)}–${full(f.high)}</b> 位客人點單，營業時你會看到其中 ${f.low}–${f.high} 位（口碑 ★${state.reputation.toFixed(1)}）。實際會受價格和排隊影響。</p>
           </div>
           <div class="card">
-            <h3>進貨</h3>
+            <h3>進貨（全天份）</h3>
+            <p class="muted">營業時眼前的 1 份代表全天 ${scale} 份，所以一次加減 ${scale} 份。</p>
             ${row('BEAN')}
             ${row('FRESH_MILK')}
             ${
               isFirst
-                ? `<p class="muted">另備：瓶裝牛奶 ${plan.purchase.BOTTLED_MILK}、餅乾 ${plan.purchase.COOKIE}、外帶杯 ${plan.purchase.TAKEOUT_CUP}。</p>`
+                ? `<p class="muted">另備：瓶裝牛奶 ${full(plan.purchase.BOTTLED_MILK)}、餅乾 ${full(plan.purchase.COOKIE)}、外帶杯 ${full(plan.purchase.TAKEOUT_CUP)} 份。</p>`
                 : plan.rescue
                   ? '<p class="muted">保底開店不自動補零售和外帶杯；要的話可以先取消保底。</p>'
-                  : `<label class="check"><input type="checkbox" id="pl-auto" ${autoRestock ? 'checked' : ''}><span>零售與外帶杯照建議補貨：瓶裝牛奶 +${sug.BOTTLED_MILK}、餅乾 +${sug.COOKIE}、外帶杯 +${sug.TAKEOUT_CUP}（${money(others.reduce((a, id) => a + sug[id] * content.stock[id].unitCost, 0))}）</span></label>`
+                  : `<label class="check"><input type="checkbox" id="pl-auto" ${autoRestock ? 'checked' : ''}><span>零售與外帶杯照建議補貨：瓶裝牛奶 +${full(sug.BOTTLED_MILK)}、餅乾 +${full(sug.COOKIE)}、外帶杯 +${full(sug.TAKEOUT_CUP)}（${money(others.reduce((a, id) => a + sug[id] * content.stock[id].unitCost, 0))}）</span></label>`
             }
           </div>
           <div class="card">
@@ -828,19 +837,19 @@ export class App {
             <h3>今天的店員</h3>
             <div class="jobs" role="group" aria-label="店員做什麼">
               <button data-job="" aria-pressed="${!plan.clerk}" ${plan.rescue ? 'disabled' : ''}>不請<small>$0</small></button>
-              ${JOBS.map((j) => `<button data-job="${j}" aria-pressed="${plan.clerk === j}" ${plan.rescue ? 'disabled' : ''}>${content.staff[j].name}<small>$${content.staff[j].wage}</small></button>`).join('')}
+              ${JOBS.map((j) => `<button data-job="${j}" aria-pressed="${plan.clerk === j}" ${plan.rescue ? 'disabled' : ''}>${content.staff[j].name}<small>${money(content.staff[j].wage)}</small></button>`).join('')}
             </div>
-            <p class="muted">${plan.rescue ? '保底開店不能請店員。' : plan.clerk ? `${content.staff[plan.clerk].desc}整天只做這件事。時薪 ${money(content.staff[plan.clerk].hourlyWage)}，一天算 ${mins} 分鐘，收店時付 ${money(content.staff[plan.clerk].wage)}。` : `一個營業日是尖峰的 ${mins} 分鐘，薪水照時薪 ${money(content.staff.CASHIER.hourlyWage)} 換算。客人多的時候，收銀和磨豆比較容易賺回薪水；客人少就不一定。`}</p>
+            <p class="muted">${plan.rescue ? '保底開店不能請店員。' : plan.clerk ? `${content.staff[plan.clerk].desc}整天只做這件事。時薪 ${money(content.staff[plan.clerk].hourlyWage)} × ${hours.openHours} 小時 = 一天 ${money(content.staff[plan.clerk].wage)}，收店時付。` : `薪水是時薪 ${money(content.staff.CASHIER.hourlyWage)} × 開店 ${hours.openHours} 小時。客人多的時候，收銀和磨豆比較容易賺回薪水；客人少就不一定。`}</p>
           </div>
           <div class="card rows">
             <div><span>現金</span><span>${money(state.cash)}</span></div>
             <div><span>這次進貨</span><span>−${money(cost)}</span></div>
-            <div><span>${plan.rescue ? '今天固定費（收店時從收入付，付不出的免收）' : `店租、水電等固定費（${mins} 分鐘，收店時付）`}</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
+            <div><span>${plan.rescue ? '今天固定費（收店時從收入付，付不出的免收）' : '店租、水電、雜支（一天，收店時付）'}</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
             ${plan.clerk ? `<div><span>店員薪水（${content.staff[plan.clerk].name}，收店時付）</span><span>−${money(wageOf(content, plan))}</span></div>` : ''}
             <div><b>進貨後現金</b><b>${money(state.cash - cost)}</b></div>
           </div>
           ${check.ok ? '' : `<p class="err wide">${esc(check.reason)}</p>`}
-          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：現金不夠付固定費 ${money(content.economy.fixedCostPerDay)}，所以可以改成縮減營業。送 4 份豆和 4 個外帶杯，只來 4 位客人，固定費 ${content.economy.rescue.fixedCost} 收店時從收入付，不夠的免收（不計目標）。</span></label>` : ''}
+          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：現金不夠付固定費 ${money(content.economy.fixedCostPerDay)}，所以可以改成縮減營業。送 ${full(content.economy.rescue.freeBeans)} 份豆和 ${full(content.economy.rescue.freeCups)} 個外帶杯，全天只來 ${full(content.economy.rescue.customers)} 位客人（眼前 ${content.economy.rescue.customers} 位），固定費 ${money(content.economy.rescue.fixedCost)} 收店時從收入付，不夠的免收（不計目標）。</span></label>` : ''}
           <div class="cta wide">
             <button class="primary" id="pl-go" ${check.ok ? '' : 'disabled'}>確認計畫並開店</button>
             ${s.lastPlayed && s.lastPlayed.day === state.day - 1 ? `<button id="pl-replay">改成重玩 Day ${state.day - 1}</button>` : ''}
@@ -939,6 +948,7 @@ function helpHtml(): string {
     <li><b>拿鐵</b>：同上，另外打奶泡，也拿到出餐台合成。</li>
     <li>機器啟動後會自己跑，可以先去做別的事。好了要盡快拿，放太久會扣品質或報廢。</li>
     <li><b>置物檯</b>：可以先放做好的咖啡粉、濃縮、奶泡，最多 3 樣。拿著奶泡點濃縮那格（或反過來）會合成一杯拿鐵。放太久會扣品質，濃縮 45 秒、奶泡 35 秒報廢，收店沒用完也算浪費。</li>
+    <li><b>整天結算</b>：營業時看到的 1 位客人、1 份貨，代表全天同樣的 20 位、20 份。打烊時營收、進貨和浪費都換成全天，店租和薪水也是一整天的。</li>
     <li><b>店員</b>：開店前在計畫頁選一種工作，薪水照時薪算。營業中可以按「讓我接手」請他先停手。</li>
     <li><b>自動營業</b>：點畫面左下的「自動營業」就會自己接單、做咖啡、補貨、洗杯，打烊後照建議進貨再開隔天。你一點畫面就換你做，停手 ${RESUME_SEC} 秒後它會接回來，手上的東西不會不見。切到別的畫面一樣會暫停。</li>
     <li><b>內場與外場</b>：檯面隔開，客人只在外場。店長和店員從左邊的出入口進出，去補貨、收桌子。</li>

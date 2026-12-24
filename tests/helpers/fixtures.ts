@@ -7,6 +7,8 @@ import { makeBot } from '../../src/dev/bot';
 import { MemoryStore } from '../../src/persistence/save_store';
 
 export const content = getContent();
+/** 整天是眼前的幾倍；帳本金額 = 單價 × DAY。 */
+export const DAY = content.economy.dayScale;
 
 export function openingState(seed = 'test-seed', mutate?: (plan: DayPlan) => void): { state: GameState; plan: DayPlan } {
   const s0 = newGameState(content, seed);
