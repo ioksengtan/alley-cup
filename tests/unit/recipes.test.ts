@@ -41,6 +41,6 @@ describe('P0-02 配方一致性', () => {
     runUntil(sim, (s) => s.tableDirty.TABLE_1 || s.tableDirty.TABLE_2, 4000, bot);
     runUntil(sim, (s) => s.cleanCups === content.economy.cleanCups, 4000, bot);
     expect(sim.cleanCups).toBe(content.economy.cleanCups);
-    expect(sim.tableDirty).toEqual({ TABLE_1: false, TABLE_2: false });
+    expect(sim.tableDirty).toMatchObject({ TABLE_1: false, TABLE_2: false });
   });
 });

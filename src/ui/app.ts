@@ -2,13 +2,15 @@ import { Autopilot, RESUME_SEC } from '../core/autopilot';
 import { GameClock, TICKS_PER_SEC } from '../core/game_clock';
 import { GameSession } from '../core/session';
 import { DaySim as DaySimClass, HOLD_NAME, type Command, type DaySim } from '../core/simulation';
+import { bottleneck, busyList, investResults, monthSummary } from '../domain/business';
 import type { Content } from '../domain/content';
 import { acceptanceProbability } from '../domain/customers';
-import { applyRestockChoice, autoPlan, checkPlan, clampPrice, forecast, priceBounds, purchaseCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase, wageOf } from '../domain/daily_plan';
+import { applyRestockChoice, autoPlan, checkPlan, clampPrice, forecast, priceBounds, purchaseCost, RESTOCK_IDS, STOCK_IDS, suggestPurchase, thinAfterInvest, wageOf } from '../domain/daily_plan';
 import { suggestNext } from '../domain/hints';
 import { qtyValidOn } from '../domain/inventory';
-import { reportStats } from '../domain/report';
-import type { ClerkJob, DayPlan, DayReport, HoldKind, StationId, StockId } from '../domain/types';
+import { reportClerks, reportStats } from '../domain/report';
+import { AD_IDS, adBoost, adFactor, buildBlocked, investCost, JOBS, planClerks, planRoster, runningAd, setClerks, shopFor, UPGRADE_IDS } from '../domain/shop';
+import type { AdId, ClerkJob, DayPlan, DayReport, HoldKind, StationId, StockId, UpgradeId } from '../domain/types';
 import { clearSave, exportSave, readSave } from '../persistence/game_save';
 import type { SaveStore } from '../persistence/save_store';
 import { DEFAULT_VIEW, type ViewMode } from '../presentation/projection';
@@ -18,11 +20,12 @@ import { VERSION_LABEL } from '../version';
 
 const SOUND_KEY = 'alley-cup.sound';
 const AUTO_KEY = 'alley-cup.auto';
+const SPEED_KEY = 'alley-cup.speed';
+/** 自動營業可以看快一點；玩家接手就回到正常速度。 */
+const SPEEDS = [1, 2, 4];
 /** 自動營業時，結算頁和計畫頁停留幾秒；碰一下畫面就停住。 */
 const AUTO_REPORT_SEC = 15;
 const AUTO_PLAN_SEC = 10;
-/** 原型的最後一天：自動營業跑到這天結算會停下來等玩家決定。 */
-const LAST_DAY = 3;
 
 const VIEW_KEY = 'alley-cup.view';
 const VIEW_NAME: Record<ViewMode, string> = { iso: '斜俯視', top: '正俯視' };
@@ -60,9 +63,12 @@ const TASK_NAME: Record<StationId, string> = {
   SHELF_B: '餅乾架',
   TABLE_1: '桌1',
   TABLE_2: '桌2',
+  TABLE_3: '桌3',
+  TABLE_4: '桌4',
+  TABLE_5: '桌5',
+  ESPRESSO_2: '義式2',
   HOLD: '置物檯',
 };
-const JOBS: ClerkJob[] = ['CASHIER', 'CLEAN', 'RESTOCK', 'GRIND', 'STEAM'];
 
 export class App {
   private session: GameSession;
@@ -79,6 +85,9 @@ export class App {
   private lastPace = '';
   private helpersKey = '';
   private autopilot = new Autopilot();
+  private speed = 1;
+  /** 開發者用網址指定的倍速。 */
+  private devSpeed = 1;
   private countdown: ReturnType<typeof setInterval> | null = null;
   private wakeLock: { release(): Promise<void> } | null = null;
 
@@ -104,6 +113,8 @@ export class App {
     }
     try {
       this.autopilot.on = store.get(AUTO_KEY) === 'on';
+      const sp = Number(store.get(SPEED_KEY));
+      if (SPEEDS.includes(sp)) this.speed = sp;
     } catch {
       /* 預設關 */
     }
@@ -111,7 +122,7 @@ export class App {
     this.session = res.session;
     this.notice = res.note;
     createGame($('game'), {
-      content,
+      getContent: () => this.sim?.content ?? shopFor(this.content, this.session.state),
       clock: this.clock,
       getSim: () => (this.session.stage === 'SERVICE' ? this.session.sim : null),
       getView: () => this.view,
@@ -134,6 +145,7 @@ export class App {
     // 叫店員停手、跳過教學不算接手
     if (cmd.type !== 'CLERK_PAUSE' && cmd.type !== 'SKIP_TUTORIAL') this.autopilot.takeOver(sim);
     sim.enqueue(cmd);
+    this.renderAuto();
   }
 
   private highlight(): StationId | null {
@@ -189,6 +201,24 @@ export class App {
     b.setAttribute('aria-label', on ? '自動營業開著，按一下關掉' : '打開自動營業');
     b.classList.toggle('manual', on && left > 0);
     if (b.innerHTML !== html) b.innerHTML = html;
+    // 倍速只在自動營業替你做的時候有效，一接手就回到正常速度
+    const running = on && left === 0;
+    this.clock.speed = this.devSpeed * (running ? this.speed : 1);
+    const sp = $('btn-speed');
+    sp.hidden = !running;
+    const label = `速度 ${this.speed}×`;
+    if (sp.textContent !== label) sp.textContent = label;
+    sp.setAttribute('aria-label', `自動營業速度 ${this.speed} 倍，按一下換速度`);
+  }
+
+  private nextSpeed(): void {
+    this.speed = SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length]!;
+    try {
+      this.store.set(SPEED_KEY, String(this.speed));
+    } catch {
+      /* 偏好存不了就只在這次有效 */
+    }
+    this.renderAuto();
   }
 
   /** 自動營業時請瀏覽器別讓螢幕自動變暗；不支援或被拒絕就照平常。 */
@@ -250,6 +280,7 @@ export class App {
 
   private bindControls(): void {
     $('btn-auto').addEventListener('click', () => this.setAuto(!this.autopilot.on));
+    $('btn-speed').addEventListener('click', () => this.nextSpeed());
     const hold = () => this.stopCountdown('自動倒數停住了，看完再按下面的按鈕繼續。');
     // 用 capture：先停住目前的倒數，再讓按鈕打開下一頁（下一頁會重新倒數）
     this.overlay.addEventListener('pointerdown', hold, true);
@@ -526,7 +557,7 @@ export class App {
       $('btn-skip').onclick = () => this.command({ type: 'SKIP_TUTORIAL' });
     } else if (sim.phase === 'OPENING') {
       banner.hidden = false;
-      const f = forecast(this.content, sim.opening.reputation, sim.game.lattePrice);
+      const f = forecast(sim.content, sim.opening.reputation, sim.game.lattePrice, sim.adRun);
       const warns: string[] = [];
       if (sim.stock('FRESH_MILK') < Math.ceil(f.consumption.FRESH_MILK)) warns.push('鮮奶可能不夠');
       if (sim.stock('BEAN') < Math.ceil(f.consumption.BEAN)) warns.push('咖啡豆可能不夠');
@@ -540,7 +571,7 @@ export class App {
     }
   }
 
-  /** 置物檯三格與店員按鈕。內容變了才重畫，免得點到一半按鈕被換掉。 */
+  /** 置物檯每一格與店員按鈕。內容變了才重畫，免得點到一半按鈕被換掉。 */
   private renderHelpers(sim: DaySim): void {
     const spec = this.content.stations.HOLD.hold!;
     const held = sim.held;
@@ -558,22 +589,28 @@ export class App {
       const name = HOLD_NAME[it.kind as HoldKind];
       return { cls: it.stale ? 'stale' : 'fresh', html: `<b>${name}</b><small>${note}</small>`, label: `置物檯第 ${i + 1} 格，${name}，${note}` };
     });
-    const c = sim.clerk;
-    const clerk = c ? { paused: c.paused, html: c.paused ? `叫店員<br>回來${c.spec.name}` : `店員${c.spec.name}中<br>讓我接手` } : null;
-    const key = JSON.stringify([slots, clerk]);
+    const clerks = sim.clerks.map((c) => ({ job: c.job, paused: c.paused, html: c.paused ? `叫店員<br>回來${c.spec.name}` : `店員${c.spec.name}中<br>讓我接手` }));
+    const key = JSON.stringify([slots, clerks]);
     if (key === this.helpersKey) return;
     this.helpersKey = key;
     const box = $('helpers');
-    const want = slots.length + (clerk ? 1 : 0);
-    if (box.children.length !== want) {
-      box.innerHTML = slots.map((_, i) => `<button data-slot="${i}"></button>`).join('') + (clerk ? '<button id="btn-clerk"></button>' : '');
+    // 人多或格子多就分兩排：上排置物檯，下排店員
+    const twoRows = clerks.length > 1 || (clerks.length === 1 && slots.length > 3);
+    const shape = `${slots.length}:${sim.clerks.map((c) => c.job).join()}`;
+    if (box.dataset.shape !== shape) {
+      box.dataset.shape = shape;
+      box.innerHTML =
+        slots.map((_, i) => `<button data-slot="${i}"></button>`).join('') + (twoRows ? '<i class="brk"></i>' : '') + clerks.map((c) => `<button class="clerk" data-clerk="${c.job}"></button>`).join('');
       box.querySelectorAll<HTMLButtonElement>('[data-slot]').forEach((b) =>
         b.addEventListener('click', () => this.command({ type: 'INTERACT', target: 'HOLD', slot: Number(b.dataset.slot) })),
       );
-      document.getElementById('btn-clerk')?.addEventListener('click', () => {
-        const now = this.sim?.clerk;
-        if (now) this.command({ type: 'CLERK_PAUSE', paused: !now.paused });
-      });
+      box.querySelectorAll<HTMLButtonElement>('[data-clerk]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const job = b.dataset.clerk as ClerkJob;
+          const now = this.sim?.clerks.find((c) => c.job === job);
+          if (now) this.command({ type: 'CLERK_PAUSE', job, paused: !now.paused });
+        }),
+      );
     }
     slots.forEach((s, i) => {
       const b = box.children[i] as HTMLButtonElement;
@@ -581,11 +618,10 @@ export class App {
       b.setAttribute('aria-label', s.label);
       if (b.innerHTML !== s.html) b.innerHTML = s.html;
     });
-    if (clerk) {
-      const b = $('btn-clerk');
-      b.className = 'clerk';
-      b.setAttribute('aria-pressed', String(clerk.paused));
-      b.innerHTML = clerk.html;
+    for (const c of clerks) {
+      const b = box.querySelector<HTMLButtonElement>(`[data-clerk="${c.job}"]`)!;
+      b.setAttribute('aria-pressed', String(c.paused));
+      if (b.innerHTML !== c.html) b.innerHTML = c.html;
     }
   }
 
@@ -606,9 +642,9 @@ export class App {
     this.show(`
       <div class="sheet">
         <h1>巷口一杯</h1>
-        <p>阿嬤的雜貨店改成了巷口咖啡站。營業 180 秒做美式、拿鐵，補貨架、收銀、洗杯；打烊後決定明天進多少貨、拿鐵賣多少錢。</p>
+        <p>阿嬤的雜貨店改成了巷口咖啡站。白天可以自己做咖啡，也可以交給自動營業；打烊後決定要不要多請人、擴店、打廣告，第 ${this.content.shop.monthDays} 天看滿月成績。</p>
         <p class="muted">你看到的 ${this.content.economy.day.playedMinutes} 分鐘，代表開店 ${this.content.economy.day.openHours} 小時的一整天；打烊時營收和成本都乘 ${this.content.economy.dayScale}。價格、成本和時薪比照台灣 2026 年底的行情。</p>
-        <p class="muted">P0 灰盒原型：圖形都是暫代方塊，重點是手感和三天的經營因果。</p>
+        <p class="muted">灰盒原型：圖形都是暫代方塊，重點是手感和經營的因果。</p>
         <p class="muted">${VERSION_LABEL}</p>
         ${this.notice ? `<div class="note">${esc(this.notice)}</div>` : ''}
         ${persistent ? '' : '<div class="note">這個環境不能存檔：重新整理或關掉頁面會從頭開始。</div>'}
@@ -619,7 +655,7 @@ export class App {
         </div>
         ${this.viewToggleHtml('t')}
         <div class="cta">${this.autoToggleHtml('t')}${this.soundToggleHtml('t')}</div>
-        <p class="muted">自動營業會替你接單、做咖啡、補貨、洗杯，也會照建議進貨、自動開隔天。店員和拿鐵價格沿用你上次的選擇。</p>
+        <p class="muted">自動營業會替你接單、做咖啡、補貨、洗杯，也會照建議進貨、自動開隔天，可以調成 2 倍或 4 倍速看。班表和拿鐵價格沿用你上次的選擇；要不要請人、擴店、打廣告，它不會替你決定。</p>
         <div id="t-extra"></div>
       </div>`);
     $('t-continue')?.addEventListener('click', () => this.afterTitle());
@@ -646,26 +682,69 @@ export class App {
     this.showPlan();
   }
 
-  /** 自動營業：結算停一下就準備隔天；第三天是原型的終點，停下來等玩家決定。 */
+  /** 自動營業：結算停一下就準備隔天；滿月那天停下來等玩家看成績。 */
   private autoAfterReport(r: DayReport): void {
-    if (!this.autopilot.on || r.day === LAST_DAY) return;
-    this.startCountdown(AUTO_REPORT_SEC, `準備 Day ${r.day + 1}`, () => {
+    if (!this.autopilot.on || r.day % this.content.shop.monthDays === 0) return;
+    this.startCountdown(Math.ceil(AUTO_REPORT_SEC / this.speed), `準備 Day ${r.day + 1}`, () => {
       this.session.goToPlan();
       this.showPlan();
     });
   }
 
-  /** 最近幾天的成績，沒盯著看也能回頭查。 */
+  /** 最近 7 天的成績，沒盯著看也能回頭查。 */
   private recentDaysHtml(): string {
-    // 舊版日報的金額只算 30 分鐘，不放在一起比
-    const days = Object.values(this.session.state.reports)
-      .filter((d) => d.dayScale === this.content.economy.dayScale)
-      .sort((a, b) => a.day - b.day)
-      .slice(-7);
+    const st = this.session.state;
+    const days = (st.history ?? []).slice(-7);
     if (days.length < 2) return '';
-    return `<div class="card wide"><h3>最近幾天（全天金額）</h3><table class="days"><tr><th>日</th><th>營業額</th><th>利潤</th><th>星等</th><th>等太久離開</th></tr>
-      ${days.map((d) => `<tr><td>Day ${d.day}</td><td>${money(d.revenue)}</td><td class="${d.profit >= 0 ? 'pos' : 'neg'}">${money(d.profit)}</td><td>${d.scoreToday?.toFixed(1) ?? '—'}</td><td>${d.metrics.lost.queue_timeout + d.metrics.lost.order_timeout}</td></tr>`).join('')}
-    </table></div>`;
+    const top = Math.max(1, ...days.map((d) => Math.abs(d.profit)));
+    const built = (st.upgrades ?? []).filter((u) => u.day >= days[0]!.day).map((u) => `Day ${u.day} ${this.content.shop.upgrades[u.id].name}`);
+    return `<div class="card wide"><h3>最近 ${days.length} 天（全天金額）</h3><table class="days"><tr><th>日</th><th>營業額</th><th>利潤</th><th class="barcol"></th><th>口碑</th><th>走掉</th></tr>
+      ${days.map((d) => `<tr><td>Day ${d.day}</td><td>${money(d.revenue)}</td><td class="${d.profit >= 0 ? 'pos' : 'neg'}">${money(d.profit)}</td><td class="barcol"><i class="${d.profit >= 0 ? '' : 'loss'}" style="width:${Math.round((100 * Math.abs(d.profit)) / top)}%"></i></td><td>${d.rep.toFixed(1)}</td><td>${d.lost}</td></tr>`).join('')}
+    </table>${built.length ? `<p class="muted">這幾天擴店：${built.join('、')}。</p>` : ''}</div>`;
+  }
+
+  /** 每 28 天一次的滿月結算。 */
+  private monthHtml(day: number): string {
+    const m = monthSummary(this.content, this.session.state.history ?? [], day);
+    if (!m) return '';
+    const up = m.lastWeek - m.firstWeek;
+    return `<div class="card rows wide month"><h3>第 ${m.month} 個月滿月結算（Day ${m.from}–${m.to}）</h3>
+      <div><span>總營業額</span><span>${money(m.revenue)}</span></div>
+      <div><span>營業利潤</span><span>${money(m.profit)}</span></div>
+      <div><span>花在擴店和廣告</span><span>−${money(m.invest)}</span></div>
+      <div><span>月底現金</span><span>${money(m.cash)}</span></div>
+      <div><span>第一週 → 最後一週，平均每天賺</span><span>${money(m.firstWeek)} → <b class="${up >= 0 ? 'pos' : 'neg'}">${money(m.lastWeek)}</b></span></div>
+      <div><span>賺最多的一天</span><span>Day ${m.best.day}，${money(m.best.profit)}</span></div>
+      <div><span>口碑</span><span>★${m.rep.toFixed(1)}</span></div>
+      <p class="muted">${m.invest > 0 ? '花掉的投資還沒全部賺回來很正常，看最後一週每天多賺多少，就知道還要多久。' : '這個月沒有投資，錢都留在手上。'}可以繼續開下去，沒有終點。${this.autopilot.on ? '自動營業先停在這裡，按下一步就會接著跑。' : ''}</p>
+    </div>`;
+  }
+
+  /** 經營：今天卡在哪、誰最忙、廣告和擴店有沒有用。 */
+  private businessHtml(r: DayReport): string {
+    const c = this.content;
+    const m = r.metrics;
+    const b = bottleneck(c, r);
+    const busy = m.playerTicks ? busyList(c, r) : [];
+    const ad = r.adRun && m.ad ? { spec: c.shop.ads[r.adRun.id], run: r.adRun, m: m.ad } : null;
+    const scale = r.dayScale ?? 1;
+    const res = r.day === this.session.state.day - 1 ? investResults(c, this.session.state) : [];
+    const come = m.candidates - m.lost.price_rejected;
+    const gone = Object.entries(m.lost).reduce((a, [k, v]) => a + (k === 'price_rejected' ? 0 : v), 0);
+    return `<div class="card wide biz"><h3>經營</h3>
+      <div class="diag"><b>${esc(b.title)}</b><p class="muted">${esc(b.detail)}</p></div>
+      <p>眼前進店 ${come} 位，買到 ${come - gone} 位。</p>
+      ${busy.length ? `<div class="busy">${busy.map((x) => `<div><span>${esc(x.name)}</span><span class="meter"><i style="width:${x.pct}%"></i></span><span>${x.pct}%</span></div>`).join('')}</div><p class="muted">忙碌的時間占營業時間幾成。</p>` : ''}
+      ${ad ? `<p><b>${ad.spec.name}</b> 第 ${ad.run.daysDone + 1} / ${ad.spec.boost.length} 天：帶來 ${ad.m.came} 位新客，買到 ${ad.m.served} 位，全天毛利約 ${money(ad.m.margin)}${ad.run.factor < 1 ? '（7 天內重複打，效果減半）' : ''}。${ad.m.lost ? `有 ${ad.m.lost} 位等不到就走，新客失望會多扣口碑。` : ''}</p>` : ''}
+      ${res
+        .map((x) => {
+          const u = c.shop.upgrades[x.id];
+          return `<p><b>${u.name}</b>（Day ${x.day} 完工）：完工前平均每天賺 ${money(x.before)}，最近 ${money(x.after)}。${x.payback === null ? '還看不出效果，先看是不是人手或客人不夠。' : `照這樣約 ${x.payback} 天回本。`}${x.mixed ? '這段時間還有別的變動，只能參考。' : ''}</p>`;
+        })
+        .join('')}
+      ${r.resting?.length ? `<p>${r.resting.map((j) => c.staff[j].name).join('、')}店員今天沒上班：現金不夠付薪水。有錢了會自動回來。</p>` : ''}
+      ${r.invest ? `<p class="muted">今天投資 ${money(r.invest)}${r.build?.length ? `（含${r.build.map((u) => c.shop.upgrades[u].name).join('、')}）` : ''}，已經從現金扣掉，不算在營業利潤裡。全天是眼前的 ${scale} 倍。</p>` : ''}
+    </div>`;
   }
 
   private showReport(r: DayReport): void {
@@ -676,15 +755,16 @@ export class App {
     const scale = r.dayScale ?? 1;
     const served = m.delivered + m.retailSold;
     const expired = r.expired.map((e) => `${this.content.stock[e.stockId].name} ${(e.qty * scale).toLocaleString('zh-TW')} 份`).join('、');
-    const util = (['GRINDER', 'ESPRESSO', 'MILK', 'WASH'] as const)
-      .map((k) => `${{ GRINDER: '磨豆', ESPRESSO: '義式', MILK: '奶泡', WASH: '洗杯' }[k]} ${st.utilization[k] ?? 0}%`)
+    const util = (['GRINDER', 'ESPRESSO', 'ESPRESSO_2', 'MILK', 'WASH'] as const)
+      .filter((k) => k !== 'ESPRESSO_2' || st.utilization[k] !== undefined)
+      .map((k) => `${{ GRINDER: '磨豆', ESPRESSO: '義式', ESPRESSO_2: '義式2', MILK: '奶泡', WASH: '洗杯' }[k]} ${st.utilization[k] ?? 0}%`)
       .join('・');
     const lost = m.lost;
-    const done3 = r.day === LAST_DAY;
+    const clerks = reportClerks(r);
     this.show(`
       <div class="sheet two">
         <h2 class="wide">Day ${r.day} 結算</h2>
-        ${done3 ? `<div class="note wide">三天原型跑完了！可以繼續經營 Day 4，或重玩今天換個做法比較看看。${this.autopilot.on ? '自動營業先停在這裡，按下一步就會接著跑。' : ''}</div>` : ''}
+        ${this.monthHtml(r.day)}
         ${scale > 1 ? `<p class="wide">眼前賣給 ${served} 位客人、收 ${money(r.revenue / scale)}，代表全天約 <b>${(served * scale).toLocaleString('zh-TW')}</b> 位。下面的金額都是全天（眼前 × ${scale}）。</p>` : ''}
         <div class="card big3 wide">
           <div><b>${money(r.revenue)}</b><span>全天營業額</span></div>
@@ -696,6 +776,7 @@ export class App {
           <p>累積口碑 ${repTxt} <span class="${up >= 0 ? 'pos' : 'neg'}">${up >= 0 ? '▲' : '▼'}</span>　眼前完成 ${m.delivered} 杯咖啡、${m.retailSold} 件零售</p>
           <p class="muted">口碑影響明天的來客數。</p>
         </div>
+        ${this.businessHtml(r)}
         ${this.recentDaysHtml()}
         <div class="card">
           <h3>最需要改善</h3>
@@ -712,7 +793,7 @@ export class App {
           <div><span>原料成本（已售）</span><span>−${money(r.cogs)}</span></div>
           <div><span>浪費（報廢、過期）</span><span>−${money(r.waste)}</span></div>
           <div><span>固定費（店租、水電、雜支）</span><span>−${money(r.fixed)}</span></div>
-          ${r.clerk ? `<div><span>店員薪水（${this.content.staff[r.clerk].name}）</span><span>−${money(r.wage ?? 0)}</span></div>` : ''}
+          ${clerks.length ? `<div><span>店員薪水（${clerks.map((j) => this.content.staff[j].name).join('、')}）</span><span>−${money(r.wage ?? 0)}</span></div>` : ''}
           <div><b>利潤</b><b>${money(r.profit)}</b></div>
           <p class="muted">進貨花的錢在採購時就從現金扣了，所以不會在利潤裡再扣一次。${expired ? `今天過期：${esc(expired)}。` : ''}</p>
         </div>
@@ -729,7 +810,7 @@ export class App {
           <div><span>在站前等機器</span><span>${st.stationWaitSec} 秒</span></div>
           <div><span>浪費率</span><span>${st.wastePct}%</span></div>
           <div><span>放上置物檯 / 放到報廢</span><span>${m.holdPut ?? 0} / ${m.holdWasted ?? 0}</span></div>
-          ${r.clerk ? `<div><span>店員完成的工作</span><span>${this.content.staff[r.clerk].name} ${m.clerkTasks ?? 0} 次</span></div>` : ''}
+          ${clerks.length ? `<div><span>店員完成的工作</span><span>${clerks.map((j) => `${this.content.staff[j].name} ${m.staff?.[j]?.tasks ?? m.clerkTasks ?? 0} 次`).join('・')}</span></div>` : ''}
           <p class="muted">工作站使用率：${util}</p>
         </div>
         <div class="cta wide">
@@ -771,13 +852,25 @@ export class App {
     const latteBase = content.recipes.DR02.basePrice;
     const { dayScale: scale, day: hours } = content.economy;
     const full = (n: number) => (n * scale).toLocaleString('zh-TW');
-    const suggested = () => suggestPurchase(content, state, plan.lattePrice);
+    const suggested = () => suggestPurchase(content, state, plan.lattePrice, plan);
     const others = RESTOCK_IDS;
+    // 豆子和鮮奶跟著擴店、廣告的預估走，玩家自己改過的就不動
+    const byHand = new Set<StockId>();
 
-    const render = () => {
-      const f = forecast(content, state.reputation, plan.lattePrice);
+    const render = (keep = false) => {
+      const top = this.overlay.scrollTop;
+      const shop = shopFor(content, state, plan);
+      const run = runningAd(content, state, plan);
+      const f = forecast(shop, state.reputation, plan.lattePrice, run);
       const sug = suggested();
       applyRestockChoice(plan, sug, autoRestock, isFirst);
+      if (!isFirst && !plan.rescue && autoRestock) for (const id of ['BEAN', 'FRESH_MILK'] as StockId[]) if (!byHand.has(id)) plan.purchase[id] = sug[id];
+      const invest = investCost(content, plan);
+      const wage = wageOf(content, plan);
+      const team = planClerks(plan);
+      const resting = plan.rescue ? [] : planRoster(plan).filter((j) => !team.includes(j));
+      const maxClerks = shop.shop.maxClerks;
+      const names = (js: ClerkJob[]) => js.map((j) => content.staff[j].name).join('、');
       const cost = purchaseCost(content, plan.purchase);
       const check = checkPlan(content, state, plan);
       const bounds = priceBounds(content, content.recipes.DR02.basePrice);
@@ -800,6 +893,23 @@ export class App {
           <button data-inc="${id}" aria-label="${spec.name}多 ${scale} 份">＋</button>
         </div>`;
       };
+      const upgradeRow = (id: UpgradeId) => {
+        const u = content.shop.upgrades[id];
+        const mine = (state.upgrades ?? []).find((x) => x.id === id);
+        if (mine) return `<div class="buy owned"><div class="name"><b>${u.name}</b><span>Day ${mine.day} 完工，每天固定費多 ${money(u.fixedPerDay)}</span></div><span class="tick">已完成</span></div>`;
+        const on = plan.build?.includes(id) ?? false;
+        const why = buildBlocked(content, state, plan, id);
+        const short = u.cost - (state.cash - (invest - (on ? u.cost : 0)));
+        const off = plan.rescue || Boolean(why) || (!on && short > 0);
+        return `<div class="buy"><div class="name"><b>${u.name}</b><span>${esc(u.desc)}<br>每天固定費多 ${money(u.fixedPerDay)}；每天多賺 ${money(Math.ceil(u.cost / 2800) * 100)}，28 天回本。</span></div><button data-build="${id}" aria-pressed="${on}" ${off && !on ? 'disabled' : ''}>${on ? '今天完工' : why ? esc(why) : short > 0 ? '錢還不夠' : '買'}<small>${money(u.cost)}</small></button></div>`;
+      };
+      const adRow = (id: AdId) => {
+        const a = content.shop.ads[id];
+        const on = plan.ad === id;
+        const tired = adFactor(content, state, id) < 1;
+        const short = a.cost - (state.cash - (invest - (plan.ad ? content.shop.ads[plan.ad].cost : 0)));
+        return `<div class="buy"><div class="name"><b>${a.name}</b><span>${esc(a.desc)}${tired ? `<br>${content.shop.adRepeatDays} 天內才打過，效果只剩一半。` : ''}</span></div><button data-ad="${id}" aria-pressed="${on}" ${!on && short > 0 ? 'disabled' : ''}>${on ? '今天開始' : short > 0 ? '錢還不夠' : '買'}<small>${money(a.cost)}</small></button></div>`;
+      };
       const prev = s.lastReport && s.lastReport.day === state.day - 1 && s.lastReport.dayScale === scale ? s.lastReport : null;
       this.show(`
         <div class="sheet two">
@@ -808,7 +918,24 @@ export class App {
           ${isFirst ? '<div class="note wide">第一次開店，已經照預設方案幫你備好貨。豆子和鮮奶可以自己改。</div>' : ''}
           <div class="card">
             <h3>明日預報</h3>
-            <p>全天約 <b>${full(f.low)}–${full(f.high)}</b> 位客人點單，營業時你會看到其中 ${f.low}–${f.high} 位（口碑 ★${state.reputation.toFixed(1)}）。實際會受價格和排隊影響。</p>
+            <p>全天約 <b>${full(f.low)}–${full(f.high)}</b> 位客人點單，營業時你會看到其中 ${f.low}–${f.high} 位（口碑 ★${state.reputation.toFixed(1)}${run ? `，含${content.shop.ads[run.id].name}多 ${Math.round(adBoost(content, run) * 100)}%` : ''}）。實際會受價格和排隊影響。</p>
+          </div>
+          <div class="card">
+            <h3>今天的店員 ${team.length} / ${maxClerks} 位</h3>
+            <div class="jobs" role="group" aria-label="請哪些店員">
+              <button data-job="" aria-pressed="${team.length === 0}" ${plan.rescue ? 'disabled' : ''}>不請<small>$0</small></button>
+              ${JOBS.map((j) => `<button data-job="${j}" aria-pressed="${team.includes(j)}" ${plan.rescue || (!team.includes(j) && team.length >= maxClerks) ? 'disabled' : ''}>${content.staff[j].name}<small>${money(content.staff[j].wage)}</small></button>`).join('')}
+            </div>
+            <p class="muted">${plan.rescue ? '保底開店不能請店員。' : team.length ? `${team.map((j) => `<b>${content.staff[j].name}</b>：${content.staff[j].desc}`).join('<br>')}<br>時薪 ${money(content.staff.CASHIER.hourlyWage)} × ${hours.openHours} 小時 = 每人一天 ${money(content.staff.CASHIER.wage)}，收店時付。` : `點一下就排班，再點一下取消。薪水是時薪 ${money(content.staff.CASHIER.hourlyWage)} × 開店 ${hours.openHours} 小時。接不住客人時，收銀和磨豆比較容易賺回薪水；客人少就不一定。`}</p>
+            ${resting.length ? `<p class="err">現金不夠付薪水，${names(resting)}店員今天先休息，班表會留著。</p>` : ''}
+          </div>
+          <div class="card">
+            <h3>擴店</h3>
+            ${UPGRADE_IDS.map((id) => upgradeRow(id)).join('')}
+          </div>
+          <div class="card">
+            <h3>廣告</h3>
+            ${state.ad && !plan.rescue ? `<p><b>${content.shop.ads[state.ad.id].name}</b>還在跑：今天第 ${state.ad.daysDone + 1} / ${content.shop.ads[state.ad.id].boost.length} 天，客人約多 ${Math.round(adBoost(content, state.ad) * 100)}%。跑完才能買下一個。</p>` : plan.rescue ? `<p class="muted">保底開店不打廣告${state.ad ? '；正在跑的先暫停，不算天數' : ''}。</p>` : AD_IDS.map((id) => adRow(id)).join('')}
           </div>
           <div class="card">
             <h3>進貨（全天份）</h3>
@@ -833,73 +960,96 @@ export class App {
             </div>
             <p class="muted">美式固定 ${content.recipes.DR01.basePrice} 元、瓶裝牛奶 ${content.recipes.RET01.basePrice}、餅乾 ${content.recipes.RET02.basePrice}。價格比照台灣 2026 年底的平價咖啡店和超商。</p>
           </div>
-          <div class="card">
-            <h3>今天的店員</h3>
-            <div class="jobs" role="group" aria-label="店員做什麼">
-              <button data-job="" aria-pressed="${!plan.clerk}" ${plan.rescue ? 'disabled' : ''}>不請<small>$0</small></button>
-              ${JOBS.map((j) => `<button data-job="${j}" aria-pressed="${plan.clerk === j}" ${plan.rescue ? 'disabled' : ''}>${content.staff[j].name}<small>${money(content.staff[j].wage)}</small></button>`).join('')}
-            </div>
-            <p class="muted">${plan.rescue ? '保底開店不能請店員。' : plan.clerk ? `${content.staff[plan.clerk].desc}整天只做這件事。時薪 ${money(content.staff[plan.clerk].hourlyWage)} × ${hours.openHours} 小時 = 一天 ${money(content.staff[plan.clerk].wage)}，收店時付。` : `薪水是時薪 ${money(content.staff.CASHIER.hourlyWage)} × 開店 ${hours.openHours} 小時。客人多的時候，收銀和磨豆比較容易賺回薪水；客人少就不一定。`}</p>
-          </div>
           <div class="card rows">
             <div><span>現金</span><span>${money(state.cash)}</span></div>
             <div><span>這次進貨</span><span>−${money(cost)}</span></div>
-            <div><span>${plan.rescue ? '今天固定費（收店時從收入付，付不出的免收）' : '店租、水電、雜支（一天，收店時付）'}</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : content.economy.fixedCostPerDay)}</span></div>
-            ${plan.clerk ? `<div><span>店員薪水（${content.staff[plan.clerk].name}，收店時付）</span><span>−${money(wageOf(content, plan))}</span></div>` : ''}
-            <div><b>進貨後現金</b><b>${money(state.cash - cost)}</b></div>
+            <div><span>${plan.rescue ? '今天固定費（收店時從收入付，付不出的免收）' : '店租、水電、雜支（一天，收店時付）'}</span><span>−${money(plan.rescue ? content.economy.rescue.fixedCost : shop.economy.fixedCostPerDay)}</span></div>
+            ${wage ? `<div><span>店員薪水（${names(team)}，收店時付）</span><span>−${money(wage)}</span></div>` : ''}
+            ${invest ? `<div><span>投資（${[...(plan.build ?? []).map((u) => content.shop.upgrades[u].name), ...(plan.ad ? [content.shop.ads[plan.ad].name] : [])].join('、')}，現在付）</span><span>−${money(invest)}</span></div>` : ''}
+            <div><b>${invest ? '進貨和投資後現金' : '進貨後現金'}</b><b>${money(state.cash - cost - invest)}</b></div>
           </div>
+          ${check.ok && thinAfterInvest(content, state, plan) ? `<div class="note wide">付完只剩不到 3 天的固定費和薪水。生意突然變差的話，會先少請人、少進貨。</div>` : ''}
           ${check.ok ? '' : `<p class="err wide">${esc(check.reason)}</p>`}
-          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：現金不夠付固定費 ${money(content.economy.fixedCostPerDay)}，所以可以改成縮減營業。送 ${full(content.economy.rescue.freeBeans)} 份豆和 ${full(content.economy.rescue.freeCups)} 個外帶杯，全天只來 ${full(content.economy.rescue.customers)} 位客人（眼前 ${content.economy.rescue.customers} 位），固定費 ${money(content.economy.rescue.fixedCost)} 收店時從收入付，不夠的免收（不計目標）。</span></label>` : ''}
+          ${s.canRescue ? `<label class="check wide"><input type="checkbox" id="pl-rescue" ${plan.rescue ? 'checked' : ''}><span>保底開店：現金不夠付固定費 ${money(shop.economy.fixedCostPerDay)}，所以可以改成縮減營業。送 ${full(content.economy.rescue.freeBeans)} 份豆和 ${full(content.economy.rescue.freeCups)} 個外帶杯，全天只來 ${full(content.economy.rescue.customers)} 位客人（眼前 ${content.economy.rescue.customers} 位），固定費 ${money(content.economy.rescue.fixedCost)} 收店時從收入付，不夠的免收（不計目標）。</span></label>` : ''}
           <div class="cta wide">
             <button class="primary" id="pl-go" ${check.ok ? '' : 'disabled'}>確認計畫並開店</button>
             ${s.lastPlayed && s.lastPlayed.day === state.day - 1 ? `<button id="pl-replay">改成重玩 Day ${state.day - 1}</button>` : ''}
           </div>
         </div>`);
+      if (keep) this.overlay.scrollTop = top;
       this.overlay.querySelectorAll<HTMLButtonElement>('[data-inc]').forEach((b) =>
         b.addEventListener('click', () => {
           const id = b.dataset.inc as StockId;
+          byHand.add(id);
           plan.purchase[id] = (plan.purchase[id] ?? 0) + 1;
-          render();
+          render(true);
         }),
       );
       this.overlay.querySelectorAll<HTMLButtonElement>('[data-dec]').forEach((b) =>
         b.addEventListener('click', () => {
           const id = b.dataset.dec as StockId;
+          byHand.add(id);
           plan.purchase[id] = Math.max(0, (plan.purchase[id] ?? 0) - 1);
-          render();
+          render(true);
         }),
       );
       $('pl-pdec').onclick = () => {
         plan.lattePrice = clampPrice(content, latteBase, plan.lattePrice - 5);
-        render();
+        render(true);
       };
       $('pl-pinc').onclick = () => {
         plan.lattePrice = clampPrice(content, latteBase, plan.lattePrice + 5);
-        render();
+        render(true);
       };
       this.overlay.querySelectorAll<HTMLButtonElement>('[data-job]').forEach((b) =>
         b.addEventListener('click', () => {
-          if (b.dataset.job) plan.clerk = b.dataset.job as ClerkJob;
-          else delete plan.clerk;
-          render();
+          const j = b.dataset.job as ClerkJob | '';
+          const now = planClerks(plan);
+          setClerks(plan, !j ? [] : now.includes(j) ? now.filter((x) => x !== j) : [...now, j]);
+          render(true);
+        }),
+      );
+      this.overlay.querySelectorAll<HTMLButtonElement>('[data-build]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const id = b.dataset.build as UpgradeId;
+          const on = plan.build?.includes(id);
+          // 取消前一項時，靠它才能買的也一起取消；店變小就少排一位
+          plan.build = on ? (plan.build ?? []).filter((u) => u !== id) : [...(plan.build ?? []), id];
+          plan.build = plan.build.filter((u) => !buildBlocked(content, state, plan, u));
+          if (!plan.build.length) delete plan.build;
+          const max = shopFor(content, state, plan).shop.maxClerks;
+          if (planClerks(plan).length > max) setClerks(plan, planClerks(plan).slice(0, max));
+          render(true);
+        }),
+      );
+      this.overlay.querySelectorAll<HTMLButtonElement>('[data-ad]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const id = b.dataset.ad as AdId;
+          if (plan.ad === id) delete plan.ad;
+          else plan.ad = id;
+          render(true);
         }),
       );
       const restock = document.getElementById('pl-auto') as HTMLInputElement | null;
       if (restock) restock.onchange = () => {
         autoRestock = restock.checked;
-        render();
+        render(true);
       };
       const resc = document.getElementById('pl-rescue') as HTMLInputElement | null;
       if (resc) resc.onchange = () => {
         plan.rescue = resc.checked;
-        if (plan.rescue) delete plan.clerk;
+        if (plan.rescue) {
+          delete plan.build;
+          delete plan.ad;
+          plan.clerks = [];
+        }
         if (plan.rescue) for (const id of STOCK_IDS) plan.purchase[id] = 0;
         else {
           const sug = suggested();
           plan.purchase.BEAN = sug.BEAN;
           plan.purchase.FRESH_MILK = sug.FRESH_MILK;
         }
-        render();
+        render(true);
       };
       document.getElementById('pl-replay')?.addEventListener('click', () => {
         s.replayLatest();
@@ -913,7 +1063,7 @@ export class App {
     };
     render();
     if (auto) {
-      this.startCountdown(AUTO_PLAN_SEC, '照這份計畫開店', () => {
+      this.startCountdown(Math.ceil(AUTO_PLAN_SEC / this.speed), '照這份計畫開店', () => {
         const res = s.confirmPlan(plan);
         if (res.ok) this.enterService(false);
         else render();
@@ -930,14 +1080,16 @@ export class App {
     this.helpersKey = '';
     this.stopCountdown();
     this.autopilot.reset();
+    if (this.dev) this.devSpeed = Number(new URLSearchParams(location.search).get('speed') ?? '1') || 1;
     this.renderAuto();
     void this.keepAwake();
     $('helpers').innerHTML = '';
+    delete $('helpers').dataset.shape;
     this.clock.resume();
     $('toasts').innerHTML = '';
     if (resumedMidDay && this.notice) this.toast(this.notice, 'warn');
     if (this.session.saveError) this.toast('目前尚未保存：瀏覽器拒絕寫入存檔', 'bad');
-    if (this.dev) this.clock.speed = Number(new URLSearchParams(location.search).get('speed') ?? '1') || 1;
+
   }
 }
 
@@ -947,9 +1099,11 @@ function helpHtml(): string {
     <li><b>美式</b>：磨豆 → 拿咖啡粉放進義式機 → 拿濃縮到出餐台。</li>
     <li><b>拿鐵</b>：同上，另外打奶泡，也拿到出餐台合成。</li>
     <li>機器啟動後會自己跑，可以先去做別的事。好了要盡快拿，放太久會扣品質或報廢。</li>
-    <li><b>置物檯</b>：可以先放做好的咖啡粉、濃縮、奶泡，最多 3 樣。拿著奶泡點濃縮那格（或反過來）會合成一杯拿鐵。放太久會扣品質，濃縮 45 秒、奶泡 35 秒報廢，收店沒用完也算浪費。</li>
+    <li><b>置物檯</b>：可以先放做好的咖啡粉、濃縮、奶泡，最多 3 樣（雙頭咖啡機會多 1 格）。拿著奶泡點濃縮那格（或反過來）會合成一杯拿鐵。放太久會扣品質，濃縮 45 秒、奶泡 35 秒報廢，收店沒用完也算浪費。</li>
     <li><b>整天結算</b>：營業時看到的 1 位客人、1 份貨，代表全天同樣的 20 位、20 份。打烊時營收、進貨和浪費都換成全天，店租和薪水也是一整天的。</li>
-    <li><b>店員</b>：開店前在計畫頁選一種工作，薪水照時薪算。營業中可以按「讓我接手」請他先停手。</li>
+    <li><b>店員</b>：開店前在計畫頁排班，一種工作一位，最多 2 位；加大店面後可以 3 位。薪水照時薪算。營業中可以按「讓我接手」請他先停手。</li>
+    <li><b>擴店和廣告</b>：在計畫頁買，當天開店前就好。擴店會多一點固定費，也會多幾位客人；廣告的客人接不住會多扣口碑，先確定人手夠再打。</li>
+    <li><b>經營報告</b>：打烊後看「經營」那張卡，會說今天卡在哪、誰最忙、投資有沒有用。每 28 天有一次滿月結算。</li>
     <li><b>自動營業</b>：點畫面左下的「自動營業」就會自己接單、做咖啡、補貨、洗杯，打烊後照建議進貨再開隔天。你一點畫面就換你做，停手 ${RESUME_SEC} 秒後它會接回來，手上的東西不會不見。切到別的畫面一樣會暫停。</li>
     <li><b>內場與外場</b>：檯面隔開，客人只在外場。店長和店員從左邊的出入口進出，去補貨、收桌子。</li>
     <li>人和人不能互相穿過，前面有人會等一下或繞路。</li>

@@ -1,0 +1,44 @@
+{
+  "maxClerks": 2,
+  "upgrades": [
+    {
+      "id": "SEATS", "name": "加座位", "cost": 30000, "fixedPerDay": 100, "needsAny": [],
+      "guests": { "count": 4, "dineIn": true, "when": "CALM", "audience": { "OFFICE": 0, "STUDENT": 0.65, "ELDER": 0.35 } },
+      "desc": "多 2 個座位和 4 個可洗杯。會多幾位想坐下來喝的客人，髒杯也會變多。",
+      "costNote": "兩組桌椅、杯子和簡單整修，估約 3 萬"
+    },
+    {
+      "id": "DUAL", "name": "雙頭咖啡機", "cost": 120000, "fixedPerDay": 200, "needsAny": [],
+      "guests": { "count": 8, "dineIn": false, "when": "ALL", "audience": { "OFFICE": 0.6, "STUDENT": 0.2, "ELDER": 0.2 } },
+      "desc": "兩個頭各自萃取，每杯 4.5 秒，磨豆也變快；出餐台、置物檯各多 1 格，等餐位最多 6 個。出杯穩了，整天會多一些熟客。",
+      "costNote": "中古機估約 12 萬；全新雙孔要 30 到 45 萬"
+    },
+    {
+      "id": "HALL", "name": "加大店面", "cost": 195000, "fixedPerDay": 400, "needsAny": ["SEATS", "DUAL"],
+      "guests": { "count": 12, "dineIn": false, "when": "CALM", "audience": { "OFFICE": 0.4, "STUDENT": 0.3, "ELDER": 0.3 } },
+      "desc": "多 3 坪：等餐位最多 6 個、排隊多 1 位、座位再加 1 個、倉庫多一半、每個貨架放 6 件，店員可以請到 3 位。路過的客人也會變多。",
+      "costNote": "3 坪 × 裝潢每坪 6.5 萬；店租每坪每月 2,500"
+    }
+  ],
+  "ads": [
+    {
+      "id": "SOCIAL", "name": "社群廣告", "cost": 1500, "boost": [0.15, 0.15, 0.15],
+      "audience": { "OFFICE": 0.2, "STUDENT": 0.7, "ELDER": 0.1 },
+      "desc": "3 天，每天多一成半客人，學生居多。", "costNote": "每天 500 元 × 3 天"
+    },
+    {
+      "id": "FLYER", "name": "發傳單", "cost": 1950, "boost": [0.25, 0.25, 0.25],
+      "audience": { "OFFICE": 0.55, "STUDENT": 0.05, "ELDER": 0.4 },
+      "desc": "3 天，每天多兩成半客人，上班族和阿伯居多。", "costNote": "印 1,000 張約 1,500，派報約 450"
+    },
+    {
+      "id": "FOODIE", "name": "美食帳號介紹", "cost": 6000, "boost": [0.6, 0.5, 0.4, 0.3, 0.2],
+      "audience": { "OFFICE": 0.35, "STUDENT": 0.55, "ELDER": 0.1 },
+      "desc": "5 天，第一天多六成客人，之後每天少一點。", "costNote": "在地美食帳號一篇圖文約 3,000 到 9,000"
+    }
+  ],
+  "adRepeatDays": 7,
+  "adRepeatFactor": 0.5,
+  "newGuestLossWeight": 2,
+  "monthDays": 28
+}

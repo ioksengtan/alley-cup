@@ -5,7 +5,10 @@ import customersJson from '../../content/customers.json';
 import economyJson from '../../content/economy.json';
 import mapJson from '../../content/map_initial.json';
 import staffJson from '../../content/staff.json';
+import shopJson from '../../content/shop.json';
 import type {
+  AdId,
+  AdSpec,
   Cell,
   ClerkJob,
   ClerkSpec,
@@ -16,9 +19,12 @@ import type {
   StationSpec,
   StockId,
   StockSpec,
+  TableId,
+  UpgradeId,
+  UpgradeSpec,
 } from './types';
 
-export const CONTENT_VERSION = 'full-day-2026-12-24';
+export const CONTENT_VERSION = 'shop-2026-12-24';
 
 /** 區域：內場、內外場出入口、補貨區只有店長和店員能走；外場大家都能走；檯面不能走。 */
 export type Zone = 'WALL' | 'INNER' | 'GATE' | 'APRON' | 'FRONT' | 'COUNTER';
@@ -42,16 +48,55 @@ export interface MapSpec {
   stations: Record<StationId, MapStation>;
   queueCells: Cell[];
   pickupCells: Cell[];
-  seatCells: Record<'TABLE_1' | 'TABLE_2', Cell>;
+  /** 店裡有的桌子和它的座位。 */
+  seatCells: Partial<Record<TableId, Cell>>;
   shelfBrowseCells: Record<'SHELF_A' | 'SHELF_B', Cell>;
   /** 貨架前已經有人時，下一位站這裡等，不擋通道。 */
   shelfLineCells: Record<'SHELF_A' | 'SHELF_B', Cell>;
   /** 店員沒事做時站的格子，不能擋到路。 */
-  standbyCells: Record<ClerkJob | 'PAUSED', Cell>;
+  standbyCells: Record<ClerkJob, Cell>;
+  /** 被叫停的店員站這裡，不佔到工作的位置；一人一格。 */
+  pausedCells: Cell[];
+}
+
+/** 地圖資料檔原本的樣子；擴店時在這上面改。 */
+export interface RawMap {
+  id: string;
+  rows: string[];
+  zones: string[];
+  spawn: unknown;
+  door: unknown;
+  exit: unknown;
+  stations: Record<string, { cell: unknown; access: unknown[] }>;
+  queueCells: unknown[];
+  pickupCells: unknown[];
+  seatCells: Record<string, unknown>;
+  shelfBrowseCells: Record<string, unknown>;
+  shelfLineCells: Record<string, unknown>;
+  standbyCells: Record<string, unknown>;
+  pausedCells: unknown[];
+}
+
+export interface ShopSpec {
+  maxClerks: number;
+  upgrades: Record<UpgradeId, UpgradeSpec>;
+  ads: Record<AdId, AdSpec>;
+  adRepeatDays: number;
+  adRepeatFactor: number;
+  /** 廣告帶來的新客等到走掉，對當天評分算幾位。 */
+  newGuestLossWeight: number;
+  monthDays: number;
 }
 
 export interface Content {
   version: string;
+  /** 擴店後的店指回原店；原店沒有這欄。 */
+  base?: Content;
+  upgrades: UpgradeId[];
+  shop: ShopSpec;
+  rawMap: RawMap;
+  /** 含擴店才有的站點。 */
+  allStations: Record<StationId, StationSpec>;
   recipes: Record<ProductId, RecipeSpec>;
   stock: Record<StockId, StockSpec>;
   stations: Record<StationId, StationSpec>;
@@ -137,7 +182,7 @@ export function loadContent(raw = {
   economy: economyJson as unknown,
   map: mapJson as unknown,
   staff: staffJson as unknown,
-}): Content {
+} as { recipes: unknown; stock: unknown; stations: unknown; customers: unknown; economy: unknown; map: unknown; staff: unknown; shop?: unknown }): Content {
   const e = raw.economy as Omit<Content['economy'], 'dayScale' | 'fixedCostPerDay'>;
   for (const k of ['playedMinutes', 'openHours', 'openDaysPerMonth'] as const) if (!(e.day?.[k] > 0)) fail('economy.json', `day.${k}`, '需大於 0');
   const dayScale = (e.day.openHours * 60) / e.day.playedMinutes;
@@ -170,10 +215,10 @@ export function loadContent(raw = {
       fail('recipes.json', `${r.id}.stockId`, '零售品需對應庫存');
     }
   }
-  const stations = {} as Record<StationId, StationSpec>;
-  for (const s of raw.stations as StationSpec[]) stations[s.id] = s;
+  const allStations = {} as Record<StationId, StationSpec>;
+  for (const s of raw.stations as StationSpec[]) allStations[s.id] = s;
 
-  const holdSpec = stations.HOLD?.hold;
+  const holdSpec = allStations.HOLD?.hold;
   if (!holdSpec) fail('stations.json', 'HOLD.hold', '置物檯需要各種東西的保鮮時間');
   for (const [k, h] of Object.entries(holdSpec)) {
     if (!(h.goodSec > 0) || (h.wasteSec !== null && h.wasteSec <= h.goodSec)) fail('stations.json', `HOLD.hold.${k}`, '報廢時間要比保鮮時間長');
@@ -200,73 +245,17 @@ export function loadContent(raw = {
     }
   }
 
-  const m = raw.map as {
-    id: string;
-    rows: string[];
-    zones: string[];
-    spawn: unknown;
-    door: unknown;
-    exit: unknown;
-    stations: Record<string, { cell: unknown; access: unknown[] }>;
-    queueCells: unknown[];
-    pickupCells: unknown[];
-    seatCells: Record<string, unknown>;
-    shelfBrowseCells: Record<string, unknown>;
-    shelfLineCells: Record<string, unknown>;
-    standbyCells: Record<string, unknown>;
-  };
-  const height = m.rows.length;
-  const width = m.rows[0]?.length ?? 0;
-  if (m.rows.some((r) => r.length !== width)) fail('map_initial.json', 'rows', '每列長度需一致');
-  const walls = m.rows.map((row) => [...row].map((ch) => ch === '#'));
-  if (m.zones.length !== height || m.zones.some((r) => r.length !== width)) fail('map_initial.json', 'zones', '大小要跟 rows 一樣');
-  const zones = m.zones.map((row, y) =>
-    [...row].map((ch, x) => ZONE_CHARS[ch] ?? fail('map_initial.json', `zones[${y}]`, `第 ${x} 格的「${ch}」不是已知區域`)),
-  );
-  const mapStations = {} as Record<StationId, MapStation>;
-  for (const [id, s] of Object.entries(m.stations)) {
-    if (!stations[id as StationId]) fail('map_initial.json', `stations.${id}`, '找不到站點定義');
-    mapStations[id as StationId] = {
-      cell: toCell(s.cell, 'map_initial.json', `stations.${id}.cell`),
-      access: s.access.map((a, i) => toCell(a, 'map_initial.json', `stations.${id}.access[${i}]`)),
-    };
-  }
-  for (const id of Object.keys(stations)) {
-    if (!mapStations[id as StationId]) fail('map_initial.json', 'stations', `地圖缺少站點 ${id}`);
-  }
-
-  const map: MapSpec = {
-    id: m.id,
-    width,
-    height,
-    walls,
-    zones,
-    spawn: toCell(m.spawn, 'map_initial.json', 'spawn'),
-    door: toCell(m.door, 'map_initial.json', 'door'),
-    exit: toCell(m.exit, 'map_initial.json', 'exit'),
-    stations: mapStations,
-    queueCells: m.queueCells.map((q, i) => toCell(q, 'map_initial.json', `queueCells[${i}]`)),
-    pickupCells: m.pickupCells.map((q, i) => toCell(q, 'map_initial.json', `pickupCells[${i}]`)),
-    seatCells: {
-      TABLE_1: toCell(m.seatCells.TABLE_1, 'map_initial.json', 'seatCells.TABLE_1'),
-      TABLE_2: toCell(m.seatCells.TABLE_2, 'map_initial.json', 'seatCells.TABLE_2'),
-    },
-    shelfBrowseCells: {
-      SHELF_A: toCell(m.shelfBrowseCells.SHELF_A, 'map_initial.json', 'shelfBrowseCells.SHELF_A'),
-      SHELF_B: toCell(m.shelfBrowseCells.SHELF_B, 'map_initial.json', 'shelfBrowseCells.SHELF_B'),
-    },
-    shelfLineCells: {
-      SHELF_A: toCell(m.shelfLineCells.SHELF_A, 'map_initial.json', 'shelfLineCells.SHELF_A'),
-      SHELF_B: toCell(m.shelfLineCells.SHELF_B, 'map_initial.json', 'shelfLineCells.SHELF_B'),
-    },
-    standbyCells: Object.fromEntries(
-      [...Object.keys(staff), 'PAUSED'].map((j) => [j, toCell(m.standbyCells[j], 'map_initial.json', `standbyCells.${j}`)]),
-    ) as Record<ClerkJob | 'PAUSED', Cell>,
-  };
-  validateLayout(map);
+  const rawMap = raw.map as RawMap;
+  const map = parseMap(rawMap, allStations, staff, 'map_initial.json');
+  const stations = Object.fromEntries(Object.entries(allStations).filter(([id]) => id in map.stations)) as Record<StationId, StationSpec>;
+  const shop = parseShop(raw.shop ?? shopJson);
 
   return {
     version: CONTENT_VERSION,
+    upgrades: [],
+    shop,
+    rawMap,
+    allStations,
     recipes,
     stock,
     stations,
@@ -286,6 +275,76 @@ export function loadContent(raw = {
   };
 }
 
+function parseShop(raw: unknown): ShopSpec {
+  const r = raw as Omit<ShopSpec, 'upgrades' | 'ads'> & { upgrades: UpgradeSpec[]; ads: AdSpec[] };
+  for (const u of r.upgrades) if (!isNonNegInt(u.cost) || !isNonNegInt(u.fixedPerDay)) fail('shop.json', u.id, '費用需為非負整數');
+  for (const a of r.ads) {
+    if (!isNonNegInt(a.cost)) fail('shop.json', `${a.id}.cost`, '需為非負整數');
+    if (!a.boost.length || a.boost.some((b) => !(b > 0))) fail('shop.json', `${a.id}.boost`, '每天的效果要大於 0');
+  }
+  return {
+    ...r,
+    upgrades: Object.fromEntries(r.upgrades.map((u) => [u.id, u])) as Record<UpgradeId, UpgradeSpec>,
+    ads: Object.fromEntries(r.ads.map((a) => [a.id, a])) as Record<AdId, AdSpec>,
+  };
+}
+
+/** 讀一份格局並檢查動線。 */
+export function parseMap(m: RawMap, stations: Record<StationId, StationSpec>, staff: Record<ClerkJob, ClerkSpec>, file: string): MapSpec {
+  const height = m.rows.length;
+  const width = m.rows[0]?.length ?? 0;
+  if (m.rows.some((r) => r.length !== width)) fail(file, 'rows', '每列長度需一致');
+  const walls = m.rows.map((row) => [...row].map((ch) => ch === '#'));
+  if (m.zones.length !== height || m.zones.some((r) => r.length !== width)) fail(file, 'zones', '大小要跟 rows 一樣');
+  const zones = m.zones.map((row, y) =>
+    [...row].map((ch, x) => ZONE_CHARS[ch] ?? fail(file, `zones[${y}]`, `第 ${x} 格的「${ch}」不是已知區域`)),
+  );
+  const mapStations = {} as Record<StationId, MapStation>;
+  for (const [id, s] of Object.entries(m.stations)) {
+    if (!stations[id as StationId]) fail(file, `stations.${id}`, '找不到站點定義');
+    mapStations[id as StationId] = {
+      cell: toCell(s.cell, file, `stations.${id}.cell`),
+      access: s.access.map((a, i) => toCell(a, file, `stations.${id}.access[${i}]`)),
+    };
+  }
+  for (const s of Object.values(stations)) {
+    if (!s.optional && !mapStations[s.id]) fail(file, 'stations', `地圖缺少站點 ${s.id}`);
+  }
+
+  const map: MapSpec = {
+    id: m.id,
+    width,
+    height,
+    walls,
+    zones,
+    spawn: toCell(m.spawn, file, 'spawn'),
+    door: toCell(m.door, file, 'door'),
+    exit: toCell(m.exit, file, 'exit'),
+    stations: mapStations,
+    queueCells: m.queueCells.map((q, i) => toCell(q, file, `queueCells[${i}]`)),
+    pickupCells: m.pickupCells.map((q, i) => toCell(q, file, `pickupCells[${i}]`)),
+    seatCells: Object.fromEntries(
+      Object.keys(mapStations)
+        .filter((id) => stations[id as StationId].kind === 'TABLE')
+        .map((id) => [id, toCell(m.seatCells[id], file, `seatCells.${id}`)]),
+    ),
+    shelfBrowseCells: {
+      SHELF_A: toCell(m.shelfBrowseCells.SHELF_A, file, 'shelfBrowseCells.SHELF_A'),
+      SHELF_B: toCell(m.shelfBrowseCells.SHELF_B, file, 'shelfBrowseCells.SHELF_B'),
+    },
+    shelfLineCells: {
+      SHELF_A: toCell(m.shelfLineCells.SHELF_A, file, 'shelfLineCells.SHELF_A'),
+      SHELF_B: toCell(m.shelfLineCells.SHELF_B, file, 'shelfLineCells.SHELF_B'),
+    },
+    standbyCells: Object.fromEntries(
+      Object.keys(staff).map((j) => [j, toCell(m.standbyCells[j], file, `standbyCells.${j}`)]),
+    ) as Record<ClerkJob, Cell>,
+    pausedCells: m.pausedCells.map((q, i) => toCell(q, file, `pausedCells[${i}]`)),
+  };
+  validateLayout(map, file);
+  return map;
+}
+
 /** 只看格局：這格能不能走。staff = 店長或店員。 */
 export function cellOpen(map: MapSpec, c: Cell, staff: boolean): boolean {
   const z = map.zones[c.y]?.[c.x];
@@ -300,9 +359,8 @@ export function cellOpen(map: MapSpec, c: Cell, staff: boolean): boolean {
  * 店長要能走到每個站點的操作面；顧客只在外場走，而且從入口走得到排隊、取餐、座位、貨架和出口；
  * 內場與外場只能靠出入口相通；客人站定的每一格旁邊都要留得出路，不會被別人圍死。
  */
-export function validateLayout(map: MapSpec): void {
+export function validateLayout(map: MapSpec, file = 'map_initial.json'): void {
   const key = (c: Cell) => `${c.x},${c.y}`;
-  const file = 'map_initial.json';
   const steps = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
   const reach = (from: Cell, open: (c: Cell) => boolean) => {
     const seen = new Set<string>([key(from)]);
@@ -330,6 +388,9 @@ export function validateLayout(map: MapSpec): void {
   for (const [job, c] of Object.entries(map.standbyCells)) {
     if (!fromSpawn.has(key(c))) fail(file, `standbyCells.${job}`, '店員走不到待命格');
   }
+  map.pausedCells.forEach((c, i) => {
+    if (!fromSpawn.has(key(c))) fail(file, `pausedCells[${i}]`, '店員走不到');
+  });
   if (!guestOpen(map.door)) fail(file, 'door', '入口要在外場');
   const fromDoor = reach(map.door, guestOpen);
   const stays: [string, Cell[]][] = [

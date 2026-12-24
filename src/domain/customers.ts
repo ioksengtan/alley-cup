@@ -1,7 +1,8 @@
 import { secToTicks } from '../core/game_clock';
 import { stream } from '../core/rng';
 import type { Content, PacingPhase } from './content';
-import type { ProductId, SegmentId, SegmentSpec, Tick } from './types';
+import { adBoost, adSpec } from './shop';
+import type { AdRun, ProductId, SegmentId, SegmentSpec, Tick } from './types';
 
 /** 預先產生的候選到店客；與售價無關，所以改價不會改變客流序列。 */
 export interface Candidate {
@@ -13,6 +14,8 @@ export interface Candidate {
   dineInRoll: number;
   takeoutRoll: number;
   substituteRoll: number;
+  /** 廣告帶來的新客。 */
+  ad?: boolean;
 }
 
 export function clamp(v: number, lo: number, hi: number): number {
@@ -31,6 +34,16 @@ export function expectedCandidates(content: Content, reputation: number): number
 export function rushExtraCandidates(content: Content, reputation: number): number {
   const d = content.customers.demand;
   return Math.max(0, Math.round(d.rushExtraPerStar * (reputation - d.rushExtraFrom)));
+}
+
+/** 擴店後多出來的客人（眼前幾位）；原店是 0。 */
+export function shopGuests(content: Content): number {
+  return content.upgrades.reduce((a, u) => a + content.shop.upgrades[u].guests.count, 0);
+}
+
+/** 廣告今天多帶幾位客人（眼前）：照原本客數的比例。 */
+export function adGuests(content: Content, reputation: number, run: AdRun | null): number {
+  return Math.round((expectedCandidates(content, reputation) + rushExtraCandidates(content, reputation)) * adBoost(content, run));
 }
 
 /** 價格接受機率 A = clamp(0.85 − k×(P/Pref − 1), 0.05, 1)。 */
@@ -79,17 +92,31 @@ export function generateCandidates(
   count: number,
   serviceSec: number,
   rushExtra = 0,
+  shopExtra = false,
+  ad: { count: number; run: AdRun } | null = null,
 ): Candidate[] {
   const base = drawCandidates(content, daySeed, 'candidates', 'C', count, serviceSec);
+  // 每一群多出來的客人用自己的亂數，原本那批客人的時間和口味完全不變
+  const rush = content.customers.pacing.findIndex((p) => p.id === 'RUSH');
+  const rushSpan: [number, number] | null = rush < 0 ? null : [content.customers.pacing[rush - 1]?.until ?? 0, content.customers.pacing[rush]!.until];
+  for (const u of shopExtra ? content.upgrades : []) {
+    const g = content.shop.upgrades[u].guests;
+    const extra = drawCandidates(content, daySeed, `shop:${u}`, `${u[0]}`, g.count, serviceSec, [0, 1], g.audience, g.when === 'CALM' ? CALM_RUSH_WEIGHT : undefined);
+    base.push(...extra.map((c) => (g.dineIn ? { ...c, dineInRoll: 0 } : c)));
+  }
+  if (ad && ad.count > 0) {
+    const extra = drawCandidates(content, daySeed, 'ad', 'A', ad.count, serviceSec, [0, 1], adSpec(content, ad.run.id).audience);
+    base.push(...extra.map((c) => ({ ...c, ad: true })));
+  }
+  base.sort(byArrival);
   if (rushExtra <= 0) return base;
-  // 尖峰加客用另一條亂數，原本那批客人的時間和口味完全不變
-  const i = content.customers.pacing.findIndex((p) => p.id === 'RUSH');
-  const rush = content.customers.pacing[i];
-  if (!rush) return base;
-  const from = i === 0 ? 0 : content.customers.pacing[i - 1]!.until;
-  const extra = drawCandidates(content, daySeed, 'rush', 'R', rushExtra, serviceSec, [from, rush.until]);
+  if (!rushSpan) return base;
+  const extra = drawCandidates(content, daySeed, 'rush', 'R', rushExtra, serviceSec, rushSpan);
   return [...base, ...extra].sort(byArrival);
 }
+
+/** 避開尖峰的客人：尖峰段的密度降到這個數字，還是會有幾位。 */
+const CALM_RUSH_WEIGHT = 0.3;
 
 const byArrival = (a: Candidate, b: Candidate): number => a.arriveTick - b.arriveTick || (a.id < b.id ? -1 : 1);
 
@@ -101,10 +128,13 @@ function drawCandidates(
   count: number,
   serviceSec: number,
   within: readonly [number, number] = [0, 1],
+  audience?: Record<SegmentId, number>,
+  rushWeight?: number,
 ): Candidate[] {
+  const pacing = content.customers.pacing.map((p) => (p.id === 'RUSH' && rushWeight !== undefined ? { ...p, weight: rushWeight } : p));
   const rngCount = stream(daySeed, streamName);
   const spawnEnd = serviceSec * content.customers.demand.spawnEndFraction;
-  const weights = Object.fromEntries(content.segments.map((s) => [s.id, s.weight])) as Record<SegmentId, number>;
+  const weights = audience ?? (Object.fromEntries(content.segments.map((s) => [s.id, s.weight])) as Record<SegmentId, number>);
   const list: Candidate[] = [];
   for (let i = 0; i < count; i++) {
     // 每位候選客固定抽同樣次數，序列穩定。
@@ -119,7 +149,7 @@ function drawCandidates(
     const w0 = Math.max(seg.window[0], within[0]);
     const w1 = Math.min(seg.window[1], within[1]);
     // 來客時間：在客群的時段內，依「平穩→尖峰→收尾」節奏分布
-    const sec = 2 + paceSample(content.customers.pacing, w0, w1, t) * (spawnEnd - 2);
+    const sec = 2 + paceSample(pacing, w0, w1, t) * (spawnEnd - 2);
     list.push({
       id: `${prefix}${i + 1}`,
       arriveTick: secToTicks(sec),
@@ -139,12 +169,14 @@ export function expectedDemandByProduct(
   content: Content,
   reputation: number,
   lattePrice: number,
+  run: AdRun | null = null,
 ): Record<ProductId, number> {
   const n = expectedCandidates(content, reputation) + rushExtraCandidates(content, reputation);
   const totalW = content.segments.reduce((s, x) => s + x.weight, 0);
+  const ad = adGuests(content, reputation, run);
   const out: Record<ProductId, number> = { DR01: 0, DR02: 0, RET01: 0, RET02: 0 };
   for (const seg of content.segments) {
-    const share = (n * seg.weight) / totalW;
+    const share = (n * seg.weight) / totalW + content.upgrades.reduce((a, u) => a + content.shop.upgrades[u].guests.count * content.shop.upgrades[u].guests.audience[seg.id], 0) + (run ? ad * adSpec(content, run.id).audience[seg.id] : 0);
     const prefTotal = Object.values(seg.prefs).reduce((s, v) => s + (v ?? 0), 0);
     for (const [pid, w] of Object.entries(seg.prefs) as [ProductId, number][]) {
       const recipe = content.recipes[pid];

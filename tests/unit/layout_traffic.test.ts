@@ -4,6 +4,7 @@ import { newMover, Traffic, type Mover } from '../../src/core/traffic';
 import { makeBot } from '../../src/dev/bot';
 import { cellOpen, loadContent } from '../../src/domain/content';
 import { findPath, sameCell } from '../../src/domain/pathfinding';
+import { JOBS, setClerks } from '../../src/domain/shop';
 import type { Cell, ClerkJob } from '../../src/domain/types';
 import recipes from '../../content/recipes.json';
 import stock from '../../content/stock.json';
@@ -190,10 +191,8 @@ function expectNoOverlap(sim: DaySim): void {
 }
 
 /** 整天每個 tick 檢查：沒有人同格、客人不進內場、沒有人被擋住太久。 */
-function watchDay(seed: string, clerk: ClerkJob | undefined, drive: (s: DaySim) => void): DaySim {
-  const { state, plan } = openingState(seed, (p) => {
-    if (clerk) p.clerk = clerk;
-  });
+function watchDay(seed: string, clerks: ClerkJob[], drive: (s: DaySim) => void): DaySim {
+  const { state, plan } = openingState(seed, (p) => setClerks(p, clerks));
   state.reputation = 5; // 客人最多的情況
   const sim = new DaySim(content, state, plan);
   let worst = 0;
@@ -207,16 +206,15 @@ function watchDay(seed: string, clerk: ClerkJob | undefined, drive: (s: DaySim) 
       if (!waitingForGoods) worst = Math.max(worst, mv.blockedTicks);
     }
   }
-  expect(worst / 20, `${seed} ${clerk ?? '無店員'} 最久被擋幾秒`).toBeLessThan(12);
+  expect(worst / 20, `${seed} ${clerks.join('+') || '無店員'} 最久被擋幾秒`).toBeLessThan(12);
   return sim;
 }
 
 describe('整天自動跑：沒有人重疊、沒有人卡死', () => {
-  const jobs: (ClerkJob | undefined)[] = [undefined, 'CASHIER', 'CLEAN', 'RESTOCK', 'GRIND', 'STEAM'];
-  for (const job of jobs) {
+  for (const job of [undefined, ...JOBS]) {
     it(`${job ? content.staff[job].name + '店員' : '沒有店員'}：6 個 seed`, () => {
       for (let i = 0; i < 6; i++) {
-        const sim = watchDay(`day-${i}`, job, makeBot({ prep: i % 2 === 1 }));
+        const sim = watchDay(`day-${i}`, job ? [job] : [], makeBot({ prep: i % 2 === 1 }));
         // 打烊時沒有人還停在店裡出不去
         expect(sim.report).not.toBeNull();
       }
@@ -229,7 +227,7 @@ describe('整天自動跑：沒有人重疊、沒有人卡死', () => {
       const rnd = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
       const bot = makeBot();
       let n = 0;
-      const sim = watchDay(`wander-${i}`, i % 2 ? 'CLEAN' : 'CASHIER', (s) => {
+      const sim = watchDay(`wander-${i}`, i % 2 ? ['FLOOR', 'GRIND'] : ['CASHIER', 'SERVER'], (s) => {
         n++;
         const cell = { x: 1 + Math.floor(rnd() * 8), y: 1 + Math.floor(rnd() * 10) };
         const cmd: Command = { type: 'MOVE', cell };

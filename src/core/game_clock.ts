@@ -13,7 +13,7 @@ export const ticksToSec = (ticks: number): number => ticks / TICKS_PER_SEC;
 export class GameClock {
   private accumulator = 0;
   private paused = false;
-  /** 倍速只給開發者模式用。 */
+  /** 倍速：自動營業時可以看快一點（1、2、4 倍），也給開發者模式用。 */
   speed = 1;
 
   get isPaused(): boolean {

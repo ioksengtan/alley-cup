@@ -52,5 +52,6 @@
   "seatCells": { "TABLE_1": [4, 8], "TABLE_2": [5, 8] },
   "shelfBrowseCells": { "SHELF_A": [1, 7], "SHELF_B": [2, 7] },
   "shelfLineCells": { "SHELF_A": [1, 8], "SHELF_B": [2, 8] },
-  "standbyCells": { "CASHIER": [8, 3], "CLEAN": [3, 3], "RESTOCK": [3, 3], "GRIND": [3, 3], "STEAM": [6, 2], "PAUSED": [7, 2] }
+  "standbyCells": { "CASHIER": [8, 3], "SERVER": [3, 3], "FLOOR": [6, 3], "GRIND": [2, 2], "STEAM": [6, 2] },
+  "pausedCells": [[8, 2], [8, 1], [7, 2]]
 }

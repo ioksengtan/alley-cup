@@ -137,16 +137,17 @@ describe('自動營業的隔天計畫', () => {
   it('沿用玩家上次的店員和拿鐵價；錢不夠先不請人、再少進貨', () => {
     const s = new GameSession(content, new MemoryStore(), 'plan');
     s.state.day = 2;
-    s.state.lastPlan = { day: 1, lattePrice: 95, purchase: { BEAN: 0, FRESH_MILK: 0, BOTTLED_MILK: 0, COOKIE: 0, TAKEOUT_CUP: 0 }, rescue: false, clerk: 'GRIND' };
+    s.state.lastPlan = { day: 1, lattePrice: 95, purchase: { BEAN: 0, FRESH_MILK: 0, BOTTLED_MILK: 0, COOKIE: 0, TAKEOUT_CUP: 0 }, rescue: false, clerk: 'GRIND' }; // 0.6.0 的計畫只有一位
     s.state.lots = [makeLot('B', 'BEAN', 5, 240, 1, 30)];
     const rich = autoPlan(content, s.state);
-    expect(rich).toMatchObject({ clerk: 'GRIND', lattePrice: 95, rescue: false });
+    expect(rich).toMatchObject({ clerks: ['GRIND'], roster: ['GRIND'], lattePrice: 95, rescue: false });
     for (let cash = 0; cash <= 14000; cash += 140) {
       s.state.cash = cash;
       const p = autoPlan(content, s.state);
       expect(checkPlan(content, s.state, p).ok).toBe(true);
       expect(p.rescue).toBe(cash < content.economy.fixedCostPerDay);
-      if (p.rescue) expect(p.clerk).toBeUndefined();
+      if (p.rescue) expect(p.clerks).toEqual([]);
+      expect(p.roster).toEqual(['GRIND']); // 班表留著，有錢了自動回來
     }
   });
 

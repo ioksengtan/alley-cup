@@ -4,6 +4,7 @@ import {
   acceptanceProbability,
   clamp,
   pacePhase,
+  adGuests,
   expectedCandidates,
   generateCandidates,
   rushExtraCandidates,
@@ -13,15 +14,18 @@ import {
 import { consumeFEFO, expireLots, inventoryValue, makeLot, stockQty } from '../domain/inventory';
 import { Ledger, summarize } from '../domain/ledger';
 import { fixedCostDue } from '../domain/daily_plan';
+import { adAfterDay, investCost, JOBS, ownedUpgrades, planClerks, planRoster, shopContent } from '../domain/shop';
 import { cellKey, sameCell } from '../domain/pathfinding';
-import { buildReport } from '../domain/report';
+import { buildReport, guestsLost } from '../domain/report';
 import { nextReputation, scoreFromSatisfaction } from '../domain/reputation';
 import { newMover, Traffic, type Mover } from './traffic';
 import type {
+  AdRun,
   Cell,
   ClerkJob,
   ClerkSpec,
   DayMetrics,
+  DayRow,
   DayPlan,
   DayReport,
   GameState,
@@ -33,7 +37,9 @@ import type {
   SegmentId,
   StationId,
   StockId,
+  TableId,
   Tick,
+  WorkKind,
 } from '../domain/types';
 
 // ───────────────────────── 型別 ─────────────────────────
@@ -56,7 +62,7 @@ export interface Item {
   stale?: boolean;
 }
 
-export type ActorId = 'P1' | 'CLERK';
+export type ActorId = 'P1' | `CLERK_${ClerkJob}`;
 
 export type StationPhase = 'EMPTY' | 'PROCESSING' | 'READY' | 'WASTE';
 
@@ -102,7 +108,7 @@ export interface Customer extends Mover {
   waitTicks: number;
   orderId: string | null;
   holdingRetail: boolean;
-  seat: 'TABLE_1' | 'TABLE_2' | null;
+  seat: TableId | null;
   seatLeft: number;
   shelfWaitLeft: number;
   bubble: string | null;
@@ -178,12 +184,14 @@ export interface Player extends Actor {
 
 /** 店員：一天只做一種工作（GDD 9.2），沒事就去待命格。 */
 export interface Clerk extends Actor {
-  id: 'CLERK';
+  id: `CLERK_${ClerkJob}`;
   job: ClerkJob;
   spec: ClerkSpec;
   /** 「讓我接手」：做完手上的事就停下來待命。 */
   paused: boolean;
   tasksDone: number;
+  /** 真的在做事（含走去做事）的 tick。 */
+  busyTicks: number;
 }
 
 /** 離店客人在門口留下的一句話，只給畫面用，不佔位置。 */
@@ -201,7 +209,8 @@ export type Command =
   | { type: 'INTERACT_HERE' }
   | { type: 'CANCEL_TASKS' }
   | { type: 'DISCARD' }
-  | { type: 'CLERK_PAUSE'; paused: boolean }
+  /** 不指定 job 就是全部店員。 */
+  | { type: 'CLERK_PAUSE'; paused: boolean; job?: ClerkJob }
   | { type: 'SKIP_TUTORIAL' };
 
 export interface LoggedCommand {
@@ -228,16 +237,16 @@ export interface DayOptions {
   tutorial?: boolean;
 }
 
-const TABLES = ['TABLE_1', 'TABLE_2'] as const;
-type TableId = (typeof TABLES)[number];
+const NO_TABLES = { TABLE_1: false, TABLE_2: false, TABLE_3: false, TABLE_4: false, TABLE_5: false, TABLE_6: false };
 const SHELF_OF: Record<RetailId, 'SHELF_A' | 'SHELF_B'> = { RET01: 'SHELF_A', RET02: 'SHELF_B' };
 const RETAIL_STOCK: Record<RetailId, StockId> = { RET01: 'BOTTLED_MILK', RET02: 'COOKIE' };
-const PROCESS_STATIONS = ['GRINDER', 'ESPRESSO', 'MILK'] as const;
 const HOLDABLE: readonly ItemKind[] = ['GROUNDS', 'ESPRESSO', 'MILK', 'LATTE'];
 /** 店員最多佔幾格置物檯，留位置給店長。 */
 const CLERK_HOLD_MAX = 2;
 /** 被人擋住多久後，店長放棄這件待辦並提示（GDD 8.2：超時提示而非永久卡死）。 */
 const GIVE_UP_SEC = 15;
+/** 完整日報留幾天；存檔放在瀏覽器裡，空間有限。 */
+const REPORTS_KEPT = 8;
 
 // ───────────────────────── 單日模擬 ─────────────────────────
 
@@ -245,6 +254,8 @@ const GIVE_UP_SEC = 15;
  * 純邏輯的一天營業。不依賴 Phaser、DOM 或畫面幀率，可在測試中直接跑。
  * 同一份開店狀態 + 同一串指令（含 tick）重播，結果相同。
  */
+const nextTo = (a: Cell, b: Cell): boolean => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1;
+
 export class DaySim {
   readonly content: Content;
   readonly day: number;
@@ -272,7 +283,14 @@ export class DaySim {
   stations: Record<StationId, StationState>;
   cups: (Cup | null)[];
   player: Player;
-  clerk: Clerk | null = null;
+  /** 今天上班的店員，每種工作最多一位。 */
+  clerks: Clerk[] = [];
+  /** 會自己跑的機器（磨豆、每個萃取頭、奶泡）。 */
+  readonly machines: StationId[];
+  /** 每個萃取頭。 */
+  readonly heads: StationId[];
+  readonly tables: TableId[];
+  readonly adRun: AdRun | null;
   /** 置物檯每格放的東西（item id）。 */
   hold: (string | null)[];
   echoes: Echo[] = [];
@@ -281,8 +299,8 @@ export class DaySim {
   shelf: Record<RetailId, number> = { RET01: 0, RET02: 0 };
   reservedRetail: Record<RetailId, number> = { RET01: 0, RET02: 0 };
   cleanCups: number;
-  tableDirty: Record<TableId, boolean> = { TABLE_1: false, TABLE_2: false };
-  seatTaken: Record<TableId, string | null> = { TABLE_1: null, TABLE_2: null };
+  tableDirty: Record<TableId, boolean> = { ...NO_TABLES };
+  seatTaken: Partial<Record<TableId, string | null>> = {};
   sink = 0;
   sinkReadyTick = 0;
 
@@ -300,8 +318,15 @@ export class DaySim {
   private idSeq = 0;
   private orderSeq = 0;
 
-  constructor(content: Content, opening: GameState, plan: DayPlan, opts: DayOptions = {}) {
+  /** content 給原店就好，這裡會依開店狀態換成擴充後的店。 */
+  constructor(shop: Content, opening: GameState, plan: DayPlan, opts: DayOptions = {}) {
+    const content = shopContent(shop, ownedUpgrades(opening));
     this.content = content;
+    const ids = Object.keys(content.stations) as StationId[];
+    this.machines = ids.filter((id) => ['GRINDER', 'ESPRESSO', 'MILK'].includes(content.stations[id].kind));
+    this.heads = ids.filter((id) => content.stations[id].kind === 'ESPRESSO');
+    this.tables = ids.filter((id): id is TableId => content.stations[id].kind === 'TABLE');
+    this.adRun = plan.rescue ? null : opening.ad ?? null;
     this.opening = structuredClone(opening);
     this.game = structuredClone(opening);
     this.plan = structuredClone(plan);
@@ -324,7 +349,8 @@ export class DaySim {
     const count = plan.rescue ? e.rescue.customers : expectedCandidates(content, opening.reputation);
     // 保底開店固定 4 位客人，不加尖峰客
     const rushExtra = plan.rescue ? 0 : rushExtraCandidates(content, opening.reputation);
-    this.candidates = generateCandidates(content, this.seed, count, e.serviceSec, rushExtra);
+    const ad = this.adRun ? { run: this.adRun, count: adGuests(content, opening.reputation, this.adRun) } : null;
+    this.candidates = generateCandidates(content, this.seed, count, e.serviceSec, rushExtra, !plan.rescue, ad);
 
     // 開店前把貨架補到容量（從倉庫拿）。
     for (const r of ['RET01', 'RET02'] as RetailId[]) {
@@ -351,19 +377,22 @@ export class DaySim {
       waiting: false,
       moveGoal: null,
     };
-    if (plan.clerk && !plan.rescue) {
-      this.clerk = {
-        ...newMover('CLERK', content.map.standbyCells[plan.clerk]),
-        id: 'CLERK',
+    // 固定順序：同一份班表不管先後怎麼選，重播都一樣
+    const working = planClerks(plan);
+    for (const job of JOBS.filter((j) => working.includes(j))) {
+      this.clerks.push({
+        ...newMover(`CLERK_${job}`, content.map.standbyCells[job]),
+        id: `CLERK_${job}`,
         facing: { x: 0, y: 1 },
         heldItemId: null,
         action: null,
         waiting: false,
-        job: plan.clerk,
-        spec: content.staff[plan.clerk],
+        job,
+        spec: content.staff[job],
         paused: false,
         tasksDone: 0,
-      };
+        busyTicks: 0,
+      });
     }
     const map = content.map;
     const stays = new Set(
@@ -373,7 +402,7 @@ export class DaySim {
       width: content.map.width,
       height: content.map.height,
       movers: () => this.movers(),
-      passable: (m, c) => cellOpen(content.map, c, m === this.player || m === this.clerk),
+      passable: (m, c) => cellOpen(content.map, c, this.isStaff(m)),
       priority: (m) => this.movePriority(m),
       settled: (m) => this.isSettled(m),
       extraCost: (c) => (stays.has(cellKey(c)) ? 6 : 0),
@@ -410,6 +439,12 @@ export class DaySim {
       clerkTasks: 0,
       holdPut: 0,
       holdWasted: 0,
+      staff: {},
+      playerTicks: {},
+      espressoWaitTicks: 0,
+      pickupFullTicks: 0,
+      dirtyTicks: 0,
+      ...(this.adRun ? { ad: { came: 0, served: 0, lost: 0, margin: 0 } } : {}),
     };
 
     const tutorial = Boolean(opts.tutorial) && !plan.rescue;
@@ -435,7 +470,16 @@ export class DaySim {
   }
 
   private actors(): Actor[] {
-    return this.clerk ? [this.player, this.clerk] : [this.player];
+    return [this.player, ...this.clerks];
+  }
+
+  private isStaff(m: Mover): boolean {
+    return m === this.player || this.clerks.includes(m as Clerk);
+  }
+
+  /** 第一位店員；只請一位時方便取用。 */
+  get clerk(): Clerk | null {
+    return this.clerks[0] ?? null;
   }
 
   /** 別人正在對這個站點動手。 */
@@ -502,14 +546,14 @@ export class DaySim {
     this.spawnCustomers();
     // 4. 店長、店員的行動與移動（固定先店長後店員，可重播）
     this.updatePlayer();
-    this.updateClerk();
+    for (const c of this.clerks) this.updateClerk(c);
     // 5. 站點計時
     this.updateStations();
     // 6. 交付：GDD 3.2 由玩家點出餐台或客人交餐（見 DELIVER 動作）
     // 7. 顧客（移動、耐心、離開）
     this.updateCustomers();
     // 8. 統計
-    if (this.phase === 'SERVICE' || this.phase === 'CLOSE') this.metrics.effectiveTicks++;
+    if (this.phase === 'SERVICE' || this.phase === 'CLOSE') this.countTick();
     this.tick++;
   }
 
@@ -547,11 +591,12 @@ export class DaySim {
         this.discardHeld();
         return;
       case 'CLERK_PAUSE': {
-        const c = this.clerk;
-        if (!c || c.paused === cmd.paused) return;
-        c.paused = cmd.paused;
-        this.emit('clerk_paused', { paused: c.paused });
-        this.say(c.paused ? `店員停手了，${c.spec.name}換你來` : `店員回來${c.spec.name}了`, 'info');
+        for (const c of this.clerks) {
+          if ((cmd.job && c.job !== cmd.job) || c.paused === cmd.paused) continue;
+          c.paused = cmd.paused;
+          this.emit('clerk_paused', { job: c.job, paused: c.paused });
+          this.say(c.paused ? `店員停手了，${c.spec.name}換你來` : `店員回來${c.spec.name}了`, 'info');
+        }
         return;
       }
       case 'MOVE': {
@@ -697,8 +742,7 @@ export class DaySim {
     if (
       t.spawned >= script.length &&
       !tutorialCustomersLeft &&
-      !this.tableDirty.TABLE_1 &&
-      !this.tableDirty.TABLE_2 &&
+      !this.tables.some((t) => this.tableDirty[t]) &&
       this.sink === 0 &&
       !(this.held && this.held.kind === 'DIRTY_CUP')
     ) {
@@ -739,6 +783,12 @@ export class DaySim {
     return this.content.recipes[product].basePrice;
   }
 
+  /** 店裡最多容得下幾位客人：排隊、等餐、座位，加上兩個貨架前後各一位。 */
+  private get standingRoom(): number {
+    const m = this.content.map;
+    return m.queueCells.length + m.pickupCells.length + this.tables.length + 4;
+  }
+
   private spawnCustomer(cand: Candidate, tutorial: boolean): void {
     const seg = segmentById(this.content, cand.segment);
     const c: Customer = {
@@ -776,10 +826,23 @@ export class DaySim {
       return;
     }
 
+    if (cand.ad) this.metrics.ad!.came++;
+
+    // 站的地方都滿了就不擠進來，不然要出去的人會被堵在門口
+    if (this.customers.length > this.standingRoom) {
+      this.lose(c, 'queue_full', '店裡站滿了');
+      return;
+    }
+
     if (recipe.kind === 'RETAIL') {
       const r = c.product as RetailId;
       if (this.stock(RETAIL_STOCK[r]) - this.reservedRetail[r] <= 0) {
         this.lose(c, 'out_of_stock', `${recipe.name}賣完了`);
+        return;
+      }
+      // 架上是空的、前面又已經有兩個人在等：不擠過去
+      if (this.shelf[r] === 0 && this.customers.filter((o) => o.product === r && (o.state === 'TO_SHELF' || o.state === 'AT_SHELF')).length >= 2) {
+        this.lose(c, 'shelf_empty', '架上沒貨');
         return;
       }
       c.state = 'TO_SHELF';
@@ -829,6 +892,23 @@ export class DaySim {
       const c = this.customer(id);
       if (!c) return;
       c.target = { ...cells[Math.min(i, cells.length - 1)]! };
+    });
+  }
+
+  /**
+   * 轉彎的隊伍裡，後面的人有時會先走到前面那格，把排在他前面的人夾在外面。
+   * 前面的人卡住一秒多，就照現在站的位置換一下順序。
+   */
+  private settleQueue(): void {
+    this.queue.forEach((id, i) => {
+      const c = this.customer(id);
+      const cell = c?.target;
+      if (!c || !cell || c.blockedTicks < 25) return;
+      const near = this.queue.findIndex((o, k) => k > i && this.isSettled(this.customer(o)!) && nextTo(this.customer(o)!.cell, c.cell));
+      if (near < 0) return;
+      [this.queue[i], this.queue[near]] = [this.queue[near]!, id];
+      c.blockedTicks = 0;
+      this.layoutQueue();
     });
   }
 
@@ -897,7 +977,7 @@ export class DaySim {
   }
 
   private freeTable(): TableId | null {
-    for (const t of TABLES) {
+    for (const t of this.tables) {
       const reserved = this.orders.some((o) => o.status !== 'DELIVERED' && o.status !== 'ABANDONED' && this.customer(o.customerId)?.seat === t);
       if (!this.tableDirty[t] && !this.seatTaken[t] && !reserved) return t;
     }
@@ -948,6 +1028,7 @@ export class DaySim {
       this.ledger.record(eventId, 'SALE', this.fullDay(recipe.basePrice), { orderId: c.id });
       this.ledger.record(`cogs:${this.day}:${c.id}`, 'COGS', used.cost, { orderId: c.id });
       this.metrics.retailSold++;
+      this.countAd(c, this.fullDay(recipe.basePrice) - used.cost);
       this.metrics.successWaitTicks.push(c.waitTicks);
       const s = clamp(0.55 + 0.35 * remaining + 0.1 * this.content.economy.ambience, 0, 1);
       this.metrics.satisfaction.push(s);
@@ -1023,21 +1104,29 @@ export class DaySim {
   private movePriority(m: Mover): number {
     const p = this.player;
     if (m === p) return p.action || p.tasks.length > 0 || p.moveGoal || p.progress > 0 ? 0 : 900_000;
-    if (m === this.clerk) return this.clerk.action || this.clerkGoal() || m.progress > 0 ? 1 : 1_000_000;
+    const ci = this.clerks.indexOf(m as Clerk);
+    if (ci >= 0) {
+      const c = this.clerks[ci]!;
+      return (c.action || this.clerkGoal(c) || m.progress > 0 ? 1 : 1_000_000) + ci;
+    }
     const i = this.customers.indexOf(m as Customer);
     const st = (m as Customer).state;
-    const rank = st === 'LEAVING' ? 1 : st === 'TO_PICKUP' || st === 'TO_SEAT' ? 2 : 3;
-    return rank * 1000 + i;
+    if (st === 'LEAVING') {
+      // 要出去的人，離門口近的先走，後面才跟得上；不然會互相讓來讓去
+      const { exit } = this.content.map;
+      return 1000 + (Math.abs(m.cell.x - exit.x) + Math.abs(m.cell.y - exit.y)) * 100 + i;
+    }
+    return (st === 'TO_PICKUP' || st === 'TO_SEAT' ? 4000 : 5000) + i;
   }
 
   private isSettled(m: Mover): boolean {
-    if (m === this.player || m === this.clerk || m.progress > 0) return false;
+    if (this.isStaff(m) || m.progress > 0) return false;
     const c = m as Customer;
     return c.state !== 'LEAVING' && c.state !== 'TO_SHELF' && c.target !== null && sameCell(c.cell, c.target);
   }
 
   private canYield(m: Mover): boolean {
-    if (m === this.player || m === this.clerk) return !(m as Actor).action;
+    if (this.isStaff(m)) return !(m as Actor).action;
     return !this.isSettled(m);
   }
 
@@ -1165,9 +1254,24 @@ export class DaySim {
 
   // ───────────── 店員 ─────────────
 
-  /** 今天上班的店員（目前最多一位）。 */
+  /** 今天上班的店員。 */
   staff(): Clerk[] {
-    return this.clerk ? [this.clerk] : [];
+    return this.clerks;
+  }
+
+  /** 還有單的濃縮沒開始做（雙頭時，一個頭在跑也可以再磨一份）。 */
+  shotShort(): boolean {
+    return this.ordersNeeding('espresso') - this.lattesCovering() > this.inFlight(['GROUNDS', 'ESPRESSO']);
+  }
+
+  /** 萃好等人拿的萃取頭。 */
+  readyHead(): StationId | null {
+    return this.heads.find((h) => this.stations[h].phase === 'READY') ?? null;
+  }
+
+  /** 空著的萃取頭；都在忙就是 null。 */
+  freeHead(): StationId | null {
+    return this.heads.find((h) => this.stations[h].phase === 'EMPTY') ?? null;
   }
 
   /** 店長手上的飲料材料現在有沒有地方放：出餐台收得下，或置物檯有位置。 */
@@ -1175,19 +1279,17 @@ export class DaySim {
     const held = this.held;
     if (!held) return true;
     if (this.hold.some((h) => h === null)) return true;
-    if (held.kind === 'GROUNDS') return this.stations.ESPRESSO.phase === 'EMPTY';
+    if (held.kind === 'GROUNDS') return this.freeHead() !== null;
     const part = servePart(held.kind);
     return part !== null && typeof this.findCupTarget(part) === 'number';
   }
 
   /** 店員現在該去哪個站點；沒事回傳 null。 */
-  private clerkGoal(): StationId | null {
-    return this.clerkTask()?.target ?? null;
+  private clerkGoal(c: Clerk): StationId | null {
+    return this.clerkTask(c)?.target ?? null;
   }
 
-  private clerkTask(): { target: StationId; slot?: number } | null {
-    const c = this.clerk;
-    if (!c) return null;
+  private clerkTask(c: Clerk): { target: StationId; slot?: number } | null {
     const fetch = this.clerkFetchSlot(c);
     if (fetch !== null) return { target: 'HOLD', slot: fetch };
     const target = this.clerkStation(c);
@@ -1197,16 +1299,28 @@ export class DaySim {
   /** 磨豆、打奶泡：機器或杯子空出來時，把置物檯上備好的那份拿過去。 */
   private clerkFetchSlot(c: Clerk): number | null {
     if (c.heldItemId || c.paused || !this.patienceRunning) return null;
+    if (c.job === 'SERVER') {
+      // 有杯子在等濃縮才去拿備好的
+      if (this.deliverableSlot() !== null || this.readyHead() || typeof this.findCupTarget('espresso') !== 'number') return null;
+      const i = this.hold.findIndex((_, k) => this.holdItem(k)?.kind === 'ESPRESSO');
+      return i < 0 ? null : i;
+    }
     const kind = c.job === 'GRIND' ? 'GROUNDS' : c.job === 'STEAM' ? 'MILK' : null;
     if (!kind || !(kind === 'GROUNDS' ? this.espressoWantsGrounds() : this.milkCanGoToCup())) return null;
     const i = this.hold.findIndex((_, k) => this.holdItem(k)?.kind === kind);
     return i < 0 ? null : i;
   }
 
-  /** 義式機空著、有單缺濃縮，而且店長沒有正拿著粉要放。 */
+  /** 有空的萃取頭、有單缺濃縮，而且店長沒有正拿著粉要放。 */
   private espressoWantsGrounds(): boolean {
-    if (this.stations.ESPRESSO.phase !== 'EMPTY' || this.held?.kind === 'GROUNDS') return false;
-    return this.ordersNeeding('espresso') - this.lattesCovering() > this.inFlight(['ESPRESSO']);
+    const free = this.heads.filter((h) => this.stations[h].phase === 'EMPTY').length;
+    if (free <= (this.held?.kind === 'GROUNDS' ? 1 : 0)) return false;
+    return this.shotsWanted() > 0;
+  }
+
+  /** 還要再萃取幾份濃縮。 */
+  private shotsWanted(): number {
+    return this.ordersNeeding('espresso') - this.lattesCovering() - this.inFlight(['ESPRESSO']);
   }
 
   /** 出餐台有拿鐵等奶泡，或還有兩格以上的空位可以先放（留一格給店長）。 */
@@ -1219,6 +1333,12 @@ export class DaySim {
     return o.service === 'TAKEOUT' ? this.stock('TAKEOUT_CUP') > 0 : this.cleanCups > 0;
   }
 
+  /** 店員放粉的萃取頭：從後面那個開始，把前面的留給店長，兩個人比較不會互等。 */
+  private freeHeadFor(c: Clerk): StationId {
+    const free = this.heads.filter((h) => this.stations[h].phase === 'EMPTY' && !this.busyByOther(c, h));
+    return free[free.length - 1] ?? this.freeHead()!;
+  }
+
   private clerkStation(c: Clerk): StationId | null {
     const held = this.heldBy(c);
     // 手上有東西就先放好，停手前也一樣
@@ -1228,28 +1348,37 @@ export class DaySim {
         const shelf = SHELF_OF[held.product!];
         return this.shelf[held.product!] < (this.content.stations[shelf].capacity ?? 3) ? shelf : 'STORAGE';
       }
-      if (held.kind === 'GROUNDS' && this.espressoWantsGrounds()) return 'ESPRESSO';
+      if (held.kind === 'GROUNDS' && this.espressoWantsGrounds()) return this.freeHeadFor(c);
+      // 有單在等、只是萃取頭都在忙：拿著在磨豆機前等，一空出來就放，不要繞去置物檯
+      if (held.kind === 'GROUNDS' && this.shotsWanted() > 0 && !this.freeHead()) return null;
       if (held.kind === 'MILK' && this.milkCanGoToCup()) return 'SERVE';
+      if (held.kind === 'ESPRESSO' && (typeof this.findCupTarget('espresso') === 'number' || !this.hold.some((h) => h === null))) return 'SERVE';
       return 'HOLD';
     }
     if (c.paused || !this.patienceRunning) return null;
     switch (c.job) {
       case 'CASHIER':
         return this.queue.length > 0 ? 'CASHIER' : null;
-      case 'CLEAN':
-        return TABLES.find((t) => this.tableDirty[t] && this.player.tasks[0]?.target !== t) ?? null;
-      case 'RESTOCK':
-        return this.pickRestockProduct(c, 1) ? 'STORAGE' : null;
+      case 'SERVER': {
+        if (this.deliverableSlot() !== null) return 'SERVE';
+        const head = this.readyHead();
+        return head && this.player.tasks[0]?.target !== head ? head : null;
+      }
+      case 'FLOOR':
+        return (
+          this.tables.find((t) => this.tableDirty[t] && this.player.tasks[0]?.target !== t) ?? (this.pickRestockProduct(c, 1) ? 'STORAGE' : null)
+        );
       case 'GRIND':
       case 'STEAM': {
         const id = c.job === 'GRIND' ? 'GRINDER' : 'MILK';
         const st = this.stations[id];
-        const mine = st.itemId ? this.items[st.itemId]?.by === 'CLERK' : false;
+        const mine = st.itemId ? this.items[st.itemId]?.by === c.id : false;
         const slotFree = this.hold.some((h) => h === null);
         if (mine) return slotFree || st.phase === 'PROCESSING' ? id : null;
         if (st.phase !== 'EMPTY' || !slotFree || this.player.tasks[0]?.target === id) return null;
-        const onHold = this.hold.filter((h) => h && this.items[h]?.by === 'CLERK').length;
-        if (onHold >= CLERK_HOLD_MAX) return null;
+        const onHold = (who?: ActorId) => this.hold.filter((h) => h && this.items[h] && (who ? this.items[h]!.by === who : this.items[h]!.by !== 'P1')).length;
+        // 自己最多兩格；全部店員加起來也要留一格給店長
+        if (onHold(c.id) >= CLERK_HOLD_MAX || onHold() >= this.hold.length - 1) return null;
         const waiting = this.queue.filter((q) => {
           const p = this.customer(q)!.product;
           return c.job === 'GRIND' ? p === 'DR01' || p === 'DR02' : p === 'DR02';
@@ -1261,17 +1390,15 @@ export class DaySim {
     }
   }
 
-  private updateClerk(): void {
-    const c = this.clerk;
-    if (!c) return;
+  private updateClerk(c: Clerk): void {
     if (c.action) {
       if (this.tick >= c.action.endTick) {
         const a = c.action;
         c.action = null;
         this.completeAction(c, a);
-        if (a.kind === 'CASHIER' || a.kind === 'DROP_DIRTY' || a.kind === 'RESTOCK' || a.kind === 'PUT_HOLD' || a.kind === 'START_EXTRACT' || a.kind === 'SERVE_MILK') {
+        if (a.kind === 'CASHIER' || a.kind === 'DROP_DIRTY' || a.kind === 'RESTOCK' || a.kind === 'PUT_HOLD' || a.kind === 'START_EXTRACT' || a.kind === 'SERVE_MILK' || a.kind === 'DELIVER' || a.kind === 'SERVE_ESPRESSO') {
           c.tasksDone++;
-          this.metrics.clerkTasks = c.tasksDone;
+          this.metrics.clerkTasks = this.clerks.reduce((a, x) => a + x.tasksDone, 0);
         }
       }
       return;
@@ -1280,9 +1407,9 @@ export class DaySim {
       this.walk(c, [c.cell]);
       return;
     }
-    const task = this.clerkTask();
+    const task = this.clerkTask(c);
     const target = task?.target ?? null;
-    const goals = target ? this.content.map.stations[target].access : [this.content.map.standbyCells[c.paused ? 'PAUSED' : c.job]];
+    const goals = target ? this.content.map.stations[target].access : [c.paused ? this.content.map.pausedCells[this.clerks.indexOf(c)]! : this.content.map.standbyCells[c.job]];
     c.waiting = false;
     if (this.walk(c, goals) !== 'arrived' || !target) return;
     this.face(c, target);
@@ -1304,7 +1431,7 @@ export class DaySim {
 
   /** GDD 9.2 初始處理倍率；店長是 1。 */
   private speedOf(a: Actor): number {
-    return a === this.clerk ? this.clerk.spec.speed : 1;
+    return a === this.player ? 1 : (a as Clerk).spec.speed;
   }
 
   /** 驗證並開始動作。回傳 started / wait / fail。 */
@@ -1348,7 +1475,7 @@ export class DaySim {
       }
       case 'HOLD': {
         const plan = this.holdPlan(a, task.slot);
-        if ('error' in plan) return a === this.clerk ? 'wait' : fail(plan.error, plan.reason);
+        if ('error' in plan) return a !== this.player ? 'wait' : fail(plan.error, plan.reason);
         return this.startAction(a, plan.kind, id, plan.slot);
       }
       case 'SERVE': {
@@ -1478,7 +1605,7 @@ export class DaySim {
       if (!cup?.hasEspresso && oldest('ESPRESSO') !== null) return oldest('ESPRESSO');
       if (o.product === 'DR02' && !cup?.hasMilk && oldest('MILK') !== null) return oldest('MILK');
     }
-    if (this.stations.ESPRESSO.phase === 'EMPTY' && oldest('GROUNDS') !== null) return oldest('GROUNDS');
+    if (this.freeHead() && oldest('GROUNDS') !== null) return oldest('GROUNDS');
     return oldest();
   }
 
@@ -1778,7 +1905,7 @@ export class DaySim {
   // ───────────── 站點 ─────────────
 
   private updateStations(): void {
-    for (const id of PROCESS_STATIONS) {
+    for (const id of this.machines) {
       const st = this.stations[id];
       const spec = this.content.stations[id];
       if (st.phase === 'PROCESSING') {
@@ -1862,6 +1989,7 @@ export class DaySim {
     this.ledger.record(saleId, 'SALE', this.fullDay(order.price), { orderId: order.id });
     if (tip > 0) this.ledger.record(`tip:${this.day}:${order.id}`, 'TIP', this.fullDay(tip), { orderId: order.id });
     this.ledger.record(`cogs:${this.day}:${order.id}`, 'COGS', cup.cost, { orderId: order.id });
+    this.countAd(c, this.fullDay(order.price + tip) - cup.cost);
     order.status = 'DELIVERED';
     this.metrics.delivered++;
     this.metrics.drinksSold[order.product]++;
@@ -1880,7 +2008,7 @@ export class DaySim {
       this.seatTaken[c.seat] = c.id;
       c.state = 'TO_SEAT';
       c.seatLeft = secToTicks(this.content.customers.seatSec);
-      c.target = { ...this.content.map.seatCells[c.seat] };
+      c.target = { ...this.content.map.seatCells[c.seat]! };
     } else {
       this.leave(c, q < 60 ? '嗯…' : '謝謝！', null);
     }
@@ -1890,6 +2018,7 @@ export class DaySim {
 
   private leave(c: Customer, bubble: string | null, _reason: LossReason | null): void {
     c.state = 'LEAVING';
+    c.blockedTicks = 0;
     if (bubble) {
       c.bubble = bubble;
       c.bubbleUntil = this.tick + secToTicks(2);
@@ -1914,6 +2043,11 @@ export class DaySim {
     this.metrics.lost[reason]++;
     if (reason !== 'price_rejected') {
       this.metrics.satisfaction.push(0);
+      if (c.cand.ad) {
+        // 新客第一次來就等到走掉，更容易留負評
+        for (let i = 1; i < this.content.shop.newGuestLossWeight; i++) this.metrics.satisfaction.push(0);
+        this.metrics.ad!.lost++;
+      }
       this.metrics.failWaitTicks.push(c.waitTicks);
     }
     if (reason === 'out_of_stock') {
@@ -1961,9 +2095,12 @@ export class DaySim {
   private updateCustomers(): void {
     const running = this.patienceRunning;
     if (this.echoes.length) this.echoes = this.echoes.filter((e) => this.tick < e.until);
+    this.settleQueue();
     for (const c of [...this.customers]) {
       // 移動
       if (c.state === 'TO_SHELF') this.shelfSpot(c);
+      // 已經站在出口就直接出去，不必再讓路
+      if (c.state === 'LEAVING' && c.progress === 0 && sameCell(c.cell, this.content.map.exit)) c.yieldGoal = null;
       const res = c.target ? this.traffic.advance(c, [c.target], this.content.customers.walkSpeed / TICKS_PER_SEC, this.tick) : 'arrived';
       const arrived = res === 'arrived';
       const waiting = c.state === 'QUEUED' || c.state === 'TO_PICKUP' || c.state === 'WAIT_PICKUP' || c.state === 'AT_SHELF';
@@ -2070,7 +2207,8 @@ export class DaySim {
     const fixed = fixedCostDue(this.content, this.plan.rescue, this.opening.cash + this.ledger.cashDelta());
     if (fixed > 0) this.ledger.record(`fixed:${this.day}`, 'FIXED', fixed);
     // 日薪按排班全日支付，中途「讓我接手」也一樣（GDD 9.2）
-    if (this.clerk) this.ledger.record(`wage:${this.day}`, 'WAGE', this.clerk.spec.wage);
+    for (const c of this.clerks) this.ledger.record(`wage:${this.day}:${c.job}`, 'WAGE', c.spec.wage);
+    for (const c of this.clerks) this.metrics.staff![c.job] = { tasks: c.tasksDone, busyTicks: c.busyTicks };
 
     const expired = expireLots(this.game.lots, this.day);
     for (const ex of expired) {
@@ -2101,9 +2239,32 @@ export class DaySim {
       reputationAfter: repAfter,
       metrics: this.metrics,
       expired,
-      ...(this.clerk ? { clerk: this.clerk.job } : {}),
+      clerks: this.clerks.map((c) => c.job),
+      resting: this.plan.rescue ? [] : planRoster(this.plan).filter((j) => !this.clerks.some((c) => c.job === j)),
+      invest: investCost(this.content, this.plan),
+      build: this.plan.rescue ? [] : this.plan.build ?? [],
+      upgrades: ownedUpgrades(this.opening),
+      ...(this.adRun ? { adRun: this.adRun } : {}),
     });
-    next.reports = { ...next.reports, [this.day]: this.report };
+    if (this.adRun) next.ad = adAfterDay(this.content, this.adRun);
+    const m = this.metrics;
+    const row: DayRow = {
+      day: this.day,
+      revenue: sum.revenue,
+      profit: sum.profit,
+      cash: cashEnd,
+      star: scoreToday,
+      rep: repAfter,
+      guests: m.candidates - m.lost.price_rejected,
+      lost: guestsLost(m),
+      clerks: this.clerks.length,
+      invest: this.report.invest ?? 0,
+    };
+    next.history = [...(next.history ?? []).filter((r) => r.day !== this.day), row];
+    // 日報很大，只留最近幾天；更早的看 history
+    next.reports = Object.fromEntries(
+      Object.entries({ ...next.reports, [this.day]: this.report }).filter(([d]) => Number(d) > this.day - REPORTS_KEPT),
+    );
     next.day = this.day + 1;
     this.result = next;
     this.emit('day_finished', { day: this.day, effectiveTicks: this.metrics.effectiveTicks, profit: sum.profit });
@@ -2115,6 +2276,51 @@ export class DaySim {
   /** 整天結算：眼前收的一筆，代表全天 dayScale 筆。成本在庫存批次的進價裡已經放大過。 */
   private fullDay(amount: Money): Money {
     return amount * this.content.economy.dayScale;
+  }
+
+  private countAd(c: Customer, margin: Money): void {
+    if (!c.cand.ad) return;
+    this.metrics.ad!.served++;
+    this.metrics.ad!.margin += margin;
+  }
+
+  /** 每個 tick 的忙碌統計，打烊時用來說明瓶頸在哪。 */
+  private countTick(): void {
+    const m = this.metrics;
+    m.effectiveTicks++;
+    for (const c of this.clerks) if (c.action || (this.clerkGoal(c) && !c.waiting)) c.busyTicks++;
+    const p = this.player;
+    const target = p.action?.target ?? p.tasks[0]?.target;
+    if (target) {
+      const w = this.workKind(target);
+      m.playerTicks![w] = (m.playerTicks![w] ?? 0) + 1;
+    }
+    if (!this.freeHead() && this.ordersNeeding('espresso') - this.lattesCovering() > this.inFlight(['ESPRESSO'])) m.espressoWaitTicks!++;
+    if (this.cashierState() === 'pickup_full') m.pickupFullTicks!++;
+    for (const t of this.tables) if (this.tableDirty[t]) m.dirtyTicks!++;
+  }
+
+  /** 店長這件事算哪一類工作。 */
+  private workKind(id: StationId): WorkKind {
+    switch (this.content.stations[id].kind) {
+      case 'CASHIER':
+        return 'CASHIER';
+      case 'TABLE':
+      case 'WASH':
+      case 'STORAGE':
+      case 'SHELF':
+        return 'FLOOR';
+      case 'GRINDER':
+        return 'GRIND';
+      case 'MILK':
+        return 'STEAM';
+      case 'ESPRESSO':
+        return this.held?.kind === 'GROUNDS' ? 'GRIND' : 'SERVER';
+      case 'HOLD':
+        return this.held?.kind === 'GROUNDS' ? 'GRIND' : this.held?.kind === 'MILK' ? 'STEAM' : 'SERVER';
+      case 'SERVE':
+        return this.held?.kind === 'MILK' ? 'STEAM' : 'SERVER';
+    }
   }
 
   private say(text: string, kind: Feedback['kind']): void {

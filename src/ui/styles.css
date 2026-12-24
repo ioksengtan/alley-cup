@@ -73,6 +73,7 @@ button:disabled { opacity: .45; cursor: default; }
 #btn-auto[aria-pressed="true"] { background: var(--ok); color: #fff8ee; border-color: var(--ok); }
 #btn-auto.manual { background: #8a5a14; border-color: #8a5a14; }
 #btn-auto small { display: block; font-size: 14px; font-weight: 600; }
+#btn-speed { position: absolute; right: 8px; bottom: 8px; min-height: 44px; padding: 2px 12px; font-size: 14px; background: #fffaf2e6; border-color: var(--line); }
 #toasts { position: absolute; left: 0; right: 0; bottom: 64px; display: grid; justify-items: center; gap: 4px; pointer-events: none; }
 .toast { background: #342c26e6; color: #fff8ee; border-radius: 999px; padding: 5px 14px; font-size: 14px; font-weight: 600; max-width: 92%; animation: rise 2.4s forwards; }
 .toast.warn { background: #8a5a14ee; } .toast.bad { background: #8e3328ee; } .toast.good { background: #2f6650ee; }
@@ -82,11 +83,13 @@ button:disabled { opacity: .45; cursor: default; }
 #actions .label { font-size: 14px; color: var(--ink2); margin-right: 6px; }
 .hand { grid-area: hand; display: flex; align-items: center; gap: 6px; }
 .small-btn { min-height: 44px; padding: 0 10px; font-size: 14px; }
-.helpers { grid-area: helpers; display: flex; gap: 6px; align-items: stretch; padding-bottom: 4px; }
+.helpers { grid-area: helpers; display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; padding-bottom: 4px; }
 .helpers .slot { flex: 1 1 0; min-height: 44px; padding: 2px 4px; border-width: 2px; border-color: var(--line); font-size: 14px; line-height: 1.15; display: grid; place-content: center; text-align: center; }
 .helpers .slot b { font-size: 15px; } .helpers .slot small { font-size: 14px; font-weight: 600; color: var(--ink2); }
 .helpers .slot.fresh { border-color: var(--ok); } .helpers .slot.stale { border-color: var(--bad); } .helpers .slot.stale small { color: var(--bad); }
 .helpers .slot.empty { border-style: dashed; background: transparent; font-weight: 600; color: var(--ink2); }
+/* 換到下一排 */
+.helpers .brk { flex: 0 0 100%; height: 0; }
 .helpers .clerk { flex: 1.35 1 0; min-height: 44px; padding: 2px 6px; font-size: 14px; line-height: 1.15; background: #3f6f8c; color: #fff8ee; border-color: #3f6f8c; }
 .helpers .clerk[aria-pressed="true"] { background: transparent; color: #2f566d; }
 .jobs { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; margin: 6px 0; }
@@ -139,6 +142,19 @@ button:disabled { opacity: .45; cursor: default; }
 .count button { min-height: 44px; flex: none; }
 .days { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .days th, .days td { text-align: right; padding: 3px 0; font-size: 14px; } .days th:first-child, .days td:first-child { text-align: left; }
+.days .barcol { width: 22%; padding-left: 8px; } .days .barcol i { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--ok); min-width: 2px; } .days .barcol i.loss { background: var(--bad); }
+.buy { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.card h3 + .buy { border-top: 0; padding-top: 2px; }
+.buy .name b { display: block; font-size: 16px; } .buy .name span { font-size: 14px; color: var(--ink2); }
+.buy button { min-width: 96px; max-width: 124px; padding: 6px 8px; line-height: 1.2; font-size: 15px; }
+.buy button small { display: block; font-size: 14px; font-weight: 600; }
+.buy button[aria-pressed="true"] { background: var(--ink); color: #fff8ee; }
+.buy .tick { color: var(--ok); font-weight: 800; }
+.busy { display: grid; gap: 4px; margin: 8px 0 4px; font-size: 14px; }
+.busy div { display: grid; grid-template-columns: 7.5em minmax(0,1fr) 3em; gap: 8px; align-items: center; } .busy div span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.biz > p { margin-top: 8px; }
+.meter { height: 10px; border-radius: 4px; background: #eadbc6; overflow: hidden; } .meter i { display: block; height: 100%; background: var(--green); }
+.month { border-color: var(--ok); }
 ul.help { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 
 @media (min-width: 900px) and (min-height: 600px) {
