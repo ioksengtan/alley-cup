@@ -1,0 +1,195 @@
+{
+ "id": "second_floor_long",
+ "size": "長 18 格、寬 8 格，站在大門這頭（y 大，畫面左下）往裡看，左邊是鏡子牆（x 小），底牆是落地窗（y 小，畫面右上）。y 1–14 是運動區，y 15–18 是櫃檯和休息區",
+ "rows": [
+  "##########",
+  "#M.TS...F#",
+  "#........#",
+  "#.N.....V#",
+  "#Q.......#",
+  "#.N......#",
+  "#D......O#",
+  "#D.......#",
+  "#D..K....#",
+  "#.....E..#",
+  "#R..H...J#",
+  "#.......J#",
+  "#...P...J#",
+  "#R......J#",
+  "#........#",
+  "#.W...WLL#",
+  "#.C......#",
+  "#.C......#",
+  "#.C......#",
+  "##########"
+ ],
+ "legend": "R 深蹲架（y13 開局就有，y10 是加買的第二座） D 啞鈴架 N 臥推椅 L 置物櫃（進門區） Q 飲水機 M 滑輪架 T 吊環和懸吊帶 S 沙包 V 腳踏車 O 瑜伽球 K 壺鈴 F 滾筒 P 槓片車 H 六角槓 E 推雪橇（往 y 小的方向推） J 跳箱 W 玻璃矮牆 C 櫃檯。x 1–4 是橡膠地墊，x 5–8 是草皮",
+ "zones": [
+  "##########",
+  "##T##TTT##",
+  "#TTTTTTTT#",
+  "#T#TTTTT##",
+  "##TTTTTTT#",
+  "#T#TTTTTT#",
+  "##TTTTTT##",
+  "##TTTTTTT#",
+  "##TT#TTTT#",
+  "#TTTTT#TT#",
+  "##TT#TTT##",
+  "#TTTTTTT##",
+  "#TTT#TTT##",
+  "##TTTTTT##",
+  "#TTTTTTTT#",
+  "#G#OII####",
+  "#S#XNAAAA#",
+  "#S#XNAAAA#",
+  "#S#XNAAAA#",
+  "##########"
+ ],
+ "zoneLegend": "T 訓練區（教練、上課中的會員） G 員工門 S 櫃檯內（只有員工） O 訓練區出口 I 訓練區入口 X 離開走道 N 進場走道 A 等候區",
+ "front": 15,
+ "equipNote": "器材在哪一格（長的器材寫最靠底牆的那格）。要搬器材：改這裡、rows 和 zones 的占位，再改 stations 和 group 的站位，validateMap 會檢查",
+ "equip": {
+  "RACK_0": [1, 13],
+  "RACK_1": [1, 10],
+  "DUMBBELLS": [1, 6],
+  "BENCH_0": [2, 5],
+  "BENCH_1": [2, 3],
+  "COOLER": [1, 4],
+  "LOCKER": [7, 15],
+  "PULLEY": [1, 1],
+  "RINGS": [3, 1],
+  "BAG": [4, 1],
+  "BIKE": [8, 3],
+  "BALLS": [8, 6],
+  "KETTLEBELLS": [4, 8],
+  "ROLLERS": [8, 1],
+  "PLATES": [4, 12],
+  "HEXBAR": [4, 10],
+  "SLED": [6, 9],
+  "BOXES": [8, 10]
+ },
+ "racks": [
+  {
+   "member": [2, 13],
+   "coach": [3, 12],
+   "keepOut": [[2, 12], [2, 14]]
+  },
+  {
+   "member": [2, 10],
+   "coach": [3, 9],
+   "keepOut": [[2, 9], [2, 11]]
+  }
+ ],
+ "lessonNote": "一堂課六段：熱身、四個不同項目、核心。stations 是每個項目的位子：member 學員站哪一格、coach 教練站哪、at 是人實際畫在哪（可以有小數）、rest 是一對二時兩個人休息的位子（沒寫的只給一對一用）、keep 是這時不能站人的格子。做哪四項、什麼順序看學員的訓練計畫（members.json 的 plan），由 src/domain/program.ts 排",
+ "groupNote": "一班三個人以上才用這一組（上限在 economy.json 的 groupMax）。團課是循環訓練：六站排成一圈，每換一段就往下一站走，四段剛好四個不同項目。entry 是先到的人先站哪一站",
+ "group": {
+  "coach": [5, 8],
+  "ring": [
+   [
+    "ROPE",
+    [7, 5]
+   ],
+   [
+    "LUNGE",
+    [5, 5]
+   ],
+   [
+    "KETTLEBELL",
+    [5, 10]
+   ],
+   [
+    "SLED",
+    [6, 10]
+   ],
+   [
+    "BOX",
+    [7, 12]
+   ],
+   [
+    "BALL",
+    [7, 8]
+   ]
+  ],
+  "entry": [
+   3,
+   2,
+   4,
+   5,
+   0,
+   1
+  ]
+ },
+ "seats": [[6, 16], [7, 16], [8, 16], [6, 18], [7, 18], [8, 18]],
+ "doorIn": [5, 18],
+ "doorOut": [3, 18],
+ "coachRest": [[1, 17], [8, 9], [8, 8]],
+ "mats": {
+  "note": "瑜伽墊：cell 是人佔的格子，at 是墊子中心（可以有小數）。前 fixed 張一直放在 21 號，同時超過這個人數才在旁邊臨時鋪，下課收起來",
+  "fixed": 3,
+  "list": [
+   {
+    "cell": [5, 1],
+    "at": [4.86, 1.5]
+   },
+   {
+    "cell": [5, 2],
+    "at": [5.5, 1.5]
+   },
+   {
+    "cell": [6, 2],
+    "at": [6.14, 1.5]
+   },
+   {
+    "cell": [6, 3],
+    "at": [6.14, 3.5]
+   },
+   {
+    "cell": [7, 3],
+    "at": [6.9, 3.5]
+   },
+   {
+    "cell": [5, 4],
+    "at": [5.3, 3.6]
+   },
+   {
+    "cell": [6, 5],
+    "at": [6.14, 5.6]
+   },
+   {
+    "cell": [5, 6],
+    "at": [5.3, 5.6]
+   }
+  ]
+ },
+ "matCoach": {
+  "RACK_0": [4, 3],
+  "RACK_1": [4, 2],
+  "FLOOR": [8, 2]
+ },
+ "stations": {
+  "SQUAT_0": { "item": "SQUAT", "member": [2, 13], "coach": [3, 12], "keep": [[2, 12], [2, 14]] },
+  "SQUAT_1": { "item": "SQUAT", "member": [2, 10], "coach": [3, 9], "keep": [[2, 9], [2, 11]] },
+  "DUMBBELL": { "item": "DUMBBELL", "member": [2, 7], "coach": [3, 6], "rest": [[3, 7], [2, 8]] },
+  "CURL": { "item": "CURL", "member": [2, 7], "coach": [3, 6], "rest": [[3, 7], [2, 8]] },
+  "ROW": { "item": "ROW", "member": [3, 5], "coach": [2, 4], "at": [2, 5.2], "rest": [[3, 4], [4, 5]] },
+  "PULLDOWN": { "item": "PULLDOWN", "member": [1, 2], "coach": [2, 1], "at": [1, 1.74] },
+  "BENCH": { "item": "BENCH", "member": [3, 5], "coach": [2, 4], "at": [2, 5], "rest": [[3, 4], [4, 5]] },
+  "KETTLEBELL_R": { "item": "KETTLEBELL", "member": [3, 9], "coach": [3, 8] },
+  "KETTLEBELL": { "item": "KETTLEBELL", "member": [5, 8], "coach": [6, 7], "rest": [[5, 7], [5, 9]] },
+  "BALL_R": { "item": "BALL", "member": [3, 6], "coach": [4, 5] },
+  "BALL": { "item": "BALL", "member": [6, 6], "coach": [7, 4], "rest": [[7, 6], [5, 6]] },
+  "HEXBAR": { "item": "HEXBAR", "member": [5, 10], "coach": [4, 11], "at": [4.28, 10], "rest": [[5, 9], [6, 10]] },
+  "PLATE_R": { "item": "PLATE", "member": [3, 12], "coach": [3, 11] },
+  "PLATE": { "item": "PLATE", "member": [5, 12], "coach": [6, 11], "rest": [[5, 11], [5, 13]] },
+  "RINGS": { "item": "RINGS", "member": [3, 2], "coach": [5, 3], "at": [2.9, 1.1], "rest": [[2, 2], [3, 3]] },
+  "TRX": { "item": "TRX", "member": [4, 2], "coach": [5, 3], "at": [3.28, 1.82], "rest": [[4, 3], [5, 2]] },
+  "BAG": { "item": "BAG", "member": [4, 2], "coach": [3, 3], "at": [4, 1.94], "rest": [[3, 2], [4, 3]] },
+  "SLED": { "item": "SLED", "member": [6, 10], "coach": [7, 7], "rest": [[5, 10], [7, 10]], "keep": [[6, 8], [6, 7]] },
+  "BOX": { "item": "BOX", "member": [7, 13], "coach": [6, 12], "at": [7.3, 13.07], "rest": [[7, 14], [7, 12]] },
+  "ROPE": { "item": "ROPE", "member": [6, 4], "coach": [7, 3], "rest": [[5, 4], [6, 5]], "keep": [[7, 4], [8, 4]] },
+  "YOGABALL": { "item": "YOGABALL", "member": [7, 6], "coach": [8, 5], "at": [7.8, 6.3], "rest": [[7, 5], [7, 7]] },
+  "BALLPLANK": { "item": "BALLPLANK", "member": [7, 6], "coach": [8, 5], "at": [7.8, 6.3], "rest": [[7, 5], [7, 7]] },
+  "BIKE": { "item": "BIKE", "member": [7, 3], "coach": [8, 4], "at": [8, 3], "rest": [[7, 4], [6, 3]] }
+ }
+}

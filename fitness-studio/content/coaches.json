@@ -1,0 +1,6 @@
+[
+  { "id": "OWNER", "name": "老闆", "owner": true, "tagline": "你自己，什麼都教一點", "ptBonus": 0, "groupBonus": 0, "maxLessons": 6 },
+  { "id": "AGANG", "name": "阿岡", "tagline": "力量專長，一對一進步比較快", "ptBonus": 2, "groupBonus": 0, "maxLessons": 6 },
+  { "id": "MIMI", "name": "米米", "tagline": "很會帶氣氛，團課進步比較快", "ptBonus": 0, "groupBonus": 1.5, "maxLessons": 6 },
+  { "id": "XIAOTIAN", "name": "小田", "tagline": "體力好，一天能教 7 堂", "ptBonus": 0, "groupBonus": 0, "maxLessons": 7 }
+]
