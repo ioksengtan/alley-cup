@@ -1,0 +1,46 @@
+:root {
+  --display: "Huninn", -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  color-scheme: light;
+}
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; height: 100%; background: #17343a; overscroll-behavior: none; }
+body { font: 15px/1.4 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: #17343a; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+button { font-family: inherit; border: 0; background: none; cursor: pointer; margin: 0; }
+button > div { pointer-events: none; }
+button:active { filter: brightness(.93); }
+button:focus-visible, textarea:focus-visible { outline: 3px solid #1f7a73; outline-offset: 2px; }
+textarea { font-family: inherit; resize: none; background: #fff; color: inherit; -webkit-user-select: text; user-select: text; }
+[hidden] { display: none !important; }
+
+#app { height: 100vh; height: 100dvh; display: grid; padding-top: var(--safe-t); grid-template: auto auto auto minmax(0, 1fr) auto / minmax(0, 1fr); grid-template-areas: "status" "stage" "controls" "panel" "foot"; }
+#status { grid-area: status; } #controls { grid-area: controls; background: #fbf6ea; }
+#panel { grid-area: panel; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #fbf6ea; display: flex; flex-direction: column; }
+#panel > div { flex: 1 0 auto; }
+#foot { grid-area: foot; background: #fff; padding-bottom: var(--safe-b); }
+#stage { grid-area: stage; position: relative; background: #17343a; overflow: hidden; height: min(58.8vw, 44vh); }
+#game { position: absolute; inset: 0; }
+#game canvas { display: block; touch-action: none; }
+#view { position: absolute; left: 8px; top: 8px; min-width: 72px; min-height: 44px; border-radius: 12px; background: #fff8ea; color: #17343a; font-weight: 700; font-size: 15px; }
+#app[data-mode="title"], #app[data-mode="plan"], #app[data-mode="report"], #app[data-mode="month"] { grid-template-rows: 0 0 0 minmax(0, 1fr) auto; }
+#app:not([data-mode="live"], [data-mode="demo"]) :is(#status, #controls) { visibility: hidden; height: 0; overflow: hidden; }
+/* 不營業時把現場移到畫面外，保留大小，回來時不用重算 */
+#app:not([data-mode="live"], [data-mode="demo"]) #stage { visibility: hidden; position: absolute; left: -200vw; top: 0; width: 100vw; }
+#app:not([data-mode="plan"]) #foot { padding-bottom: 0; }
+#app[data-mode="title"] #panel { background: #17343a; } #app[data-mode="month"] #panel { background: #ffc93c; }
+#app:is([data-mode="live"], [data-mode="demo"]) #panel, #app[data-mode="report"] #panel, #app[data-mode="month"] #panel, #app[data-mode="title"] #panel { padding-bottom: var(--safe-b); }
+
+#toasts { position: absolute; left: 0; right: 0; bottom: 6px; display: grid; justify-items: center; gap: 4px; pointer-events: none; }
+.toast { background: #fff8eaf2; color: #17343a; border-radius: 999px; padding: 5px 14px; font-size: 14px; font-weight: 700; max-width: 94%; animation: rise 2.6s forwards; }
+.toast.bad { background: #b8321c; color: #fff; } .toast.good { background: #1f7a73; color: #fff; }
+@keyframes rise { 0% { opacity: 0; transform: translateY(8px); } 8% { opacity: 1; transform: none; } 82% { opacity: 1; } 100% { opacity: 0; } }
+#modal { position: fixed; inset: 0; z-index: 10; background: #0f262bcc; display: flex; overflow-y: auto; padding: calc(var(--safe-t) + 16px) 16px calc(var(--safe-b) + 16px); }
+#modal > div { margin: auto; }
+
+@media (min-width: 900px) {
+  #app:is([data-mode="live"], [data-mode="demo"]) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1.55fr) minmax(360px, 1fr); grid-template-areas: "status status" "stage panel" "stage controls"; }
+  #app:is([data-mode="live"], [data-mode="demo"]) #stage { height: auto; }
+  #app:is([data-mode="live"], [data-mode="demo"]) #panel { padding-top: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }

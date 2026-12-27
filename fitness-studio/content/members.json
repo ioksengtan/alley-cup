@@ -1,0 +1,20 @@
+{
+  "names": ["阿傑","小雯","阿德","佳佳","老王","小魚","阿凱","婷婷","大衛","芳芳","阿翔","小米","建哥","安安","阿寶","小周","玉玲","宇翔","樂樂","志明","淑芬","小柯","阿慶","琪琪","阿倫","小貓","怡君","阿成","小葵","大熊","阿珠","小彥","美美","阿吉","豆豆","承恩","小夏","阿水","秀秀","阿龍","可可","小齊","阿雪","偉偉","小草","阿山","丸子","小麥","阿海","家豪","小雨","阿月","胖達","小恩","阿信","棉花","阿文","小橘","阿光","露露","阿忠","小星","毛毛","阿梅","小川","阿義","布丁","阿森","阿真","可樂","阿富","小潔","阿俊","栗子","小宇","阿香","麻糬","小莫","阿坤","芒果"],
+  "goals": [
+    { "id": "POWER", "name": "練力氣", "rack": 0.95, "stages": ["空槓也會晃", "深蹲穩了", "能扛起自己的一半", "搬家不求人"],
+      "focus": "先練最重的大肌群，手放後面",
+      "plan": [{ "part": "LEG", "moves": ["SLED", "BOX"] }, { "part": "HIP", "moves": ["HEXBAR", "KETTLEBELL"] }, { "part": "BACK", "moves": ["PULLDOWN", "ROW", "TRX"] }, { "part": "ARM", "moves": ["BENCH", "DUMBBELL", "RINGS", "CURL"] }] },
+    { "id": "DESK", "name": "改善久坐", "rack": 0.45, "stages": ["彎腰摸不到膝蓋", "坐一整天不痠了", "背挺得起來", "同事都來問怎麼練"],
+      "focus": "叫醒臀腿、把背拉開，再練肩和肚子",
+      "plan": [{ "part": "LEG", "moves": ["HEXBAR", "SLED"] }, { "part": "BACK", "moves": ["TRX", "PULLDOWN", "ROW"] }, { "part": "ARM", "moves": ["PLATE", "DUMBBELL", "CURL"] }, { "part": "ABS", "moves": ["BALLPLANK", "YOGABALL"] }] },
+    { "id": "HIKE", "name": "準備登山", "rack": 0.7, "stages": ["爬兩層樓就喘", "爬五樓不用停", "背包加重也穩", "準備好上山了"],
+      "focus": "腿和臀撐得住、背得動，最後練耐力",
+      "plan": [{ "part": "LEG", "moves": ["BOX", "SLED"] }, { "part": "HIP", "moves": ["HEXBAR", "KETTLEBELL"] }, { "part": "BACK", "moves": ["ROW", "PULLDOWN", "TRX"] }, { "part": "CARDIO", "moves": ["BIKE", "BOX", "SLED"] }] },
+    { "id": "FIT", "name": "想動起來", "rack": 0.6, "stages": ["好久沒流汗", "跟得上節奏了", "整堂不用休息", "開始約朋友來"],
+      "focus": "全身輪一遍，最後流點汗",
+      "plan": [{ "part": "LEG", "moves": ["BOX", "SLED"] }, { "part": "BACK", "moves": ["TRX", "ROW", "PULLDOWN"] }, { "part": "ARM", "moves": ["CURL", "DUMBBELL", "PLATE", "BENCH"] }, { "part": "CARDIO", "moves": ["BAG", "ROPE", "BALL", "BIKE"] }] }
+  ],
+  "stageLessons": [0, 4, 10, 20],
+  "slotWeights": { "PT": { "18": 16, "19": 17, "20": 16, "21": 16, "12": 8, "13": 7, "14": 5, "15": 5, "16": 5, "17": 5 }, "GROUP": { "18": 8, "19": 38, "20": 34, "21": 8, "12": 4, "13": 3, "17": 5 } },
+  "start": { "PT": 9, "GROUP": 6 }
+}

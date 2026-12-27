@@ -1,0 +1,26 @@
+{
+  "name": "upstairs-class",
+  "private": true,
+  "version": "0.9.0",
+  "description": "《樓上有課》開店模擬器系列・健身工作室，第一個可以試玩的版本",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "balance": "vitest run -c vitest.balance.config.ts",
+    "render": "vitest run -c vitest.render.config.ts"
+  },
+  "dependencies": {
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "canvas": "^3.2.5",
+    "jsdom": "^26.1.0",
+    "satori": "^0.67.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7"
+  }
+}
